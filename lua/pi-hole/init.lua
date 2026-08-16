@@ -289,8 +289,8 @@ local function show_prompt_popup()
     return
   end
 
-  local width = math.max(40, vim.o.columns * 0.45)
-  local height = M.config.ui.popup_height
+  local width = math.max(40, math.floor(vim.o.columns * 0.45))
+  local height = math.max(2, math.floor(M.config.ui.popup_height))
   local row = math.floor(vim.o.lines * 0.7)
   local col = math.floor((vim.o.columns - width) / 2)
 
@@ -352,14 +352,18 @@ local function show_prompt_popup()
   vim.cmd("startinsert")
 end
 
+function M.open_prompt()
+  M.open_transcript()
+  show_prompt_popup()
+end
+
 local function setup_keymaps()
   vim.keymap.set("n", M.config.keys.open_transcript, function()
     M.open_transcript()
   end, { silent = true, desc = "Open Pi transcript" })
 
   vim.keymap.set("n", M.config.keys.open_prompt, function()
-    M.open_transcript()
-    show_prompt_popup()
+    M.open_prompt()
   end, { silent = true, desc = "Open Pi prompt popup" })
 end
 
@@ -374,8 +378,7 @@ function M.setup(opts)
   end, {})
 
   vim.api.nvim_create_user_command("PiPrompt", function()
-    M.open_transcript()
-    show_prompt_popup()
+    M.open_prompt()
   end, {})
 
   setup_keymaps()
