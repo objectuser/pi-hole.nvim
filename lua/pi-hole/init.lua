@@ -6,7 +6,7 @@ M.config = {
     open_prompt = "<leader>ac",
   },
   rpc = {
-    cmd = { "pi", "--mode", "rpc" },
+    cmd = { "pi", "--mode", "rpc", "--approve" },
     session_name = "nvim",
   },
   ui = {
@@ -21,6 +21,10 @@ M.state = {
   transcript_win = nil,
   pending = "",
   popup = nil,
+  message_buffer = "",
+  selection = nil,
+  is_streaming = false,
+  context = nil,
 }
 
 local function merge_table(base, override)
@@ -50,8 +54,24 @@ local function append_text(text)
     return
   end
 
+  if text == "" then
+    return
+  end
+
   local lines = vim.split(text, "\n", { plain = true })
-  append_lines(M.state.transcript_buf, lines)
+  if #lines == 0 then
+    return
+  end
+
+  local last_line = vim.api.nvim_buf_get_lines(M.state.transcript_buf, -2, -1, false)
+  local current_line = last_line[1] or ""
+  if current_line ~= "" and not string.match(text, "^%s") then
+    local first = lines[1]
+    lines[1] = current_line .. first
+    vim.api.nvim_buf_set_lines(M.state.transcript_buf, -2, -1, false, lines)
+  else
+    append_lines(M.state.transcript_buf, lines)
+  end
 
   if M.state.transcript_win and vim.api.nvim_win_is_valid(M.state.transcript_win) then
     local last = vim.api.nvim_buf_line_count(M.state.transcript_buf)
@@ -121,8 +141,25 @@ local function ensure_pi_session()
   return true
 end
 
+local function flush_message_buffer()
+  if M.state.message_buffer ~= "" then
+    append_text(M.state.message_buffer)
+    M.state.message_buffer = ""
+  end
+end
+
 function M.handle_rpc_event(evt)
   if not evt or type(evt) ~= "table" then
+    return
+  end
+
+  if evt.type == "agent_start" then
+    M.state.is_streaming = true
+    return
+  end
+
+  if evt.type == "agent_settled" then
+    M.state.is_streaming = false
     return
   end
 
@@ -133,25 +170,49 @@ function M.handle_rpc_event(evt)
     return
   end
 
-  if evt.type == "message_update" then
-    local assistant = evt.assistantMessageEvent or {}
-    local delta = assistant.delta or ""
-    if assistant.type == "text_delta" and delta ~= "" then
-      append_text(delta)
-    elseif assistant.type == "toolcall_delta" and delta ~= "" then
-      append_text(delta)
-    elseif assistant.type == "thinking_delta" and delta ~= "" then
-      append_text("[thinking] " .. delta)
-    end
+  if evt.type == "message_start" then
+    M.state.message_buffer = ""
+    append_text("\nPi:\n")
     return
   end
 
-  if evt.type == "message_start" then
-    append_text("\n[pi]\n")
+  if evt.type == "message_update" then
+    local assistant = evt.assistantMessageEvent or {}
+    local kind = assistant.type or ""
+    local delta = assistant.delta or ""
+
+    if kind == "text_delta" then
+      if delta ~= "" then
+        M.state.message_buffer = M.state.message_buffer .. delta
+      end
+      return
+    end
+
+    if kind == "text_start" then
+      return
+    end
+
+    if kind == "text_end" then
+      flush_message_buffer()
+      return
+    end
+
+    -- Tool-call deltas contain structured JSON arguments for Pi's internal tool usage.
+    -- They are not user-facing transcript content and should not be rendered raw.
+    if kind == "toolcall_start" or kind == "toolcall_delta" or kind == "toolcall_end" then
+      return
+    end
+
+    -- Ignore all thinking-related updates in the transcript; they are internal model state.
+    if kind:match("thinking") then
+      return
+    end
+
     return
   end
 
   if evt.type == "message_end" then
+    flush_message_buffer()
     append_text("\n")
     return
   end
@@ -176,13 +237,50 @@ local function get_repo_root(file_path)
   return vim.fn.fnamemodify(file_path, ":p:h")
 end
 
-local function build_prompt_payload(user_text)
+local function get_selection_context()
+  local mode = vim.fn.mode():sub(1, 1)
+  if mode ~= "v" and mode ~= "V" and mode ~= "\022" then
+    return nil
+  end
+
+  local start_row = vim.fn.line("'<")
+  local end_row = vim.fn.line("'>")
+  if start_row == 0 or end_row == 0 then
+    return nil
+  end
+
+  local start_col = vim.fn.col("'<")
+  local end_col = vim.fn.col("'>")
+  local lines = vim.api.nvim_buf_get_lines(0, start_row - 1, end_row, false)
+  local text = table.concat(lines, "\n")
+
+  return {
+    range = start_row .. ":" .. start_col .. "-" .. end_row .. ":" .. end_col,
+    text = text,
+  }
+end
+
+local function capture_editor_context()
+  local win = vim.api.nvim_get_current_win()
   local buf = vim.api.nvim_get_current_buf()
   local file_path = vim.api.nvim_buf_get_name(buf)
+  local cursor = vim.api.nvim_win_get_cursor(win)
+
+  return {
+    win = win,
+    buf = buf,
+    file_path = file_path,
+    cursor = cursor,
+    selection = get_selection_context(),
+  }
+end
+
+local function build_prompt_payload(user_text, selection, context)
+  local editor_context = context or M.state.context or capture_editor_context()
+  local file_path = editor_context.file_path or vim.api.nvim_buf_get_name(editor_context.buf or 0)
   local file_name = file_path ~= "" and file_path or "[unnamed]"
-  local current = vim.api.nvim_win_get_cursor(0)
-  local cursor_row = tostring(current[1])
-  local cursor_col = tostring(current[2] + 1)
+  local cursor_row = tostring(editor_context.cursor[1])
+  local cursor_col = tostring(editor_context.cursor[2] + 1)
 
   local prompt = {
     "Context:",
@@ -191,23 +289,12 @@ local function build_prompt_payload(user_text)
     "cursor: " .. cursor_row .. ":" .. cursor_col,
   }
 
-  local selection_text = ""
-  local selection_range = nil
-
-  if vim.fn.mode():sub(1, 1) == "v" or vim.fn.mode():sub(1, 1) == "V" or vim.fn.mode():sub(1, 1) == "\022" then
-    local start_row = vim.fn.line("'<")
-    local end_row = vim.fn.line("'>")
-    local start_col = vim.fn.col("'<")
-    local end_col = vim.fn.col("'>")
-    selection_range = start_row .. ":" .. start_col .. "-" .. end_row .. ":" .. end_col
-
-    local lines = vim.api.nvim_buf_get_lines(buf, start_row - 1, end_row, false)
-    selection_text = table.concat(lines, "\n")
-
-    table.insert(prompt, "selection_range: " .. selection_range)
+  local selection_context = selection or editor_context.selection or get_selection_context()
+  if selection_context then
+    table.insert(prompt, "selection_range: " .. selection_context.range)
     table.insert(prompt, "")
     table.insert(prompt, "Selection:")
-    table.insert(prompt, selection_text)
+    table.insert(prompt, selection_context.text)
     table.insert(prompt, "")
   end
 
@@ -227,7 +314,7 @@ local function send_jsonl(payload)
   return true
 end
 
-function M.send_prompt(prompt_text)
+function M.send_prompt(prompt_text, selection)
   prompt_text = prompt_text or ""
   prompt_text = vim.trim(prompt_text)
   if prompt_text == "" then
@@ -239,13 +326,20 @@ function M.send_prompt(prompt_text)
     return
   end
 
-  append_text("> " .. prompt_text)
+  append_text("User: " .. prompt_text)
 
+  local context = M.state.context or capture_editor_context()
   local payload = {
     type = "prompt",
-    message = build_prompt_payload(prompt_text),
+    message = build_prompt_payload(prompt_text, selection or M.state.selection, context),
   }
 
+  if M.state.is_streaming then
+    payload.streamingBehavior = "steer"
+  end
+
+  M.state.selection = nil
+  M.state.context = nil
   send_jsonl(payload)
 end
 
@@ -338,14 +432,14 @@ local function show_prompt_popup()
     local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
     local text = table.concat(lines, "\n"):gsub("\n+$", "")
     close_popup()
-    M.send_prompt(text)
+    M.send_prompt(text, M.state.selection)
   end, { buffer = buf, nowait = true })
 
   vim.keymap.set("n", "<CR>", function()
     local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
     local text = table.concat(lines, "\n"):gsub("\n+$", "")
     close_popup()
-    M.send_prompt(text)
+    M.send_prompt(text, M.state.selection)
   end, { buffer = buf, nowait = true })
 
   vim.api.nvim_set_current_win(win)
@@ -353,6 +447,8 @@ local function show_prompt_popup()
 end
 
 function M.open_prompt()
+  M.state.context = capture_editor_context()
+  M.state.selection = M.state.context.selection or M.state.selection
   M.open_transcript()
   show_prompt_popup()
 end
@@ -362,7 +458,9 @@ local function setup_keymaps()
     M.open_transcript()
   end, { silent = true, desc = "Open Pi transcript" })
 
-  vim.keymap.set("n", M.config.keys.open_prompt, function()
+  vim.keymap.set({ "n", "v", "x" }, M.config.keys.open_prompt, function()
+    M.state.selection = get_selection_context()
+    M.state.context = capture_editor_context()
     M.open_prompt()
   end, { silent = true, desc = "Open Pi prompt popup" })
 end
