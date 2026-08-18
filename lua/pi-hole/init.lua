@@ -744,9 +744,9 @@ local function show_prompt_popup()
 		return
 	end
 
-	local width = math.max(40, math.floor(vim.o.columns * 0.45))
-	local height = math.max(2, math.floor(M.config.ui.popup_height))
-	local row = math.floor(vim.o.lines * 0.7)
+	local width = math.max(48, math.floor(vim.o.columns * 0.5))
+	local height = math.max(3, math.floor(M.config.ui.popup_height))
+	local row = math.floor(vim.o.lines * 0.65)
 	local col = math.floor((vim.o.columns - width) / 2)
 
 	local buf = vim.api.nvim_create_buf(false, true)
@@ -756,15 +756,43 @@ local function show_prompt_popup()
 	vim.api.nvim_set_option_value("modifiable", true, { buf = buf })
 	vim.api.nvim_set_option_value("filetype", "pi_prompt", { buf = buf })
 
+	-- Build contextual title
+	local context = M.state.context or capture_editor_context()
+	local sel = M.state.selection or (context and context.selection)
+	local file_path = context and context.file_path or ""
+	local fname = file_path ~= "" and vim.fn.fnamemodify(file_path, ":.") or "[No Name]"
+
+	local title_str = " Ask Pi "
+	if sel and sel.start_line and sel.end_line then
+		if sel.start_line == sel.end_line then
+			title_str = string.format(" Ask Pi │ %s (line %d) ", fname, sel.start_line)
+		else
+			title_str = string.format(" Ask Pi │ %s (lines %d-%d) ", fname, sel.start_line, sel.end_line)
+		end
+	elseif context and context.cursor then
+		title_str = string.format(" Ask Pi │ %s (line %d) ", fname, context.cursor[1])
+	end
+
+	if #title_str > width - 4 then
+		local base_name = file_path ~= "" and vim.fn.fnamemodify(file_path, ":t") or "[No Name]"
+		if sel and sel.start_line and sel.end_line then
+			title_str = string.format(" Ask Pi │ %s (%d-%d) ", base_name, sel.start_line, sel.end_line)
+		else
+			title_str = string.format(" Ask Pi │ %s:%d ", base_name, context and context.cursor and context.cursor[1] or 1)
+		end
+	end
+
 	local win = vim.api.nvim_open_win(buf, true, {
 		relative = "editor",
 		row = row,
 		col = col,
 		width = width,
 		height = height,
-		border = "single",
-		title = " Ask Pi ",
+		border = "rounded",
+		title = title_str,
 		title_pos = "center",
+		footer = " <Enter> Submit │ <Esc> Cancel ",
+		footer_pos = "right",
 		focusable = true,
 		style = "minimal",
 	})
