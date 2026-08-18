@@ -28,6 +28,7 @@ M.state = {
 	is_streaming = false,
 	context = nil,
 	status_message = nil,
+	pending_ui_request = nil,
 }
 
 local function merge_table(base, override)
@@ -167,80 +168,146 @@ local function send_jsonl(payload)
 	return ok
 end
 
+local function resolve_pending_ui_request(response)
+	local req = M.state.pending_ui_request
+	if not req then
+		return
+	end
+
+	M.state.pending_ui_request = nil
+
+	local bufs = { M.state.transcript_buf, M.state.input_buf }
+	for _, b in ipairs(bufs) do
+		if b and vim.api.nvim_buf_is_valid(b) then
+			pcall(vim.keymap.del, "n", "1", { buffer = b })
+			pcall(vim.keymap.del, "n", "2", { buffer = b })
+			pcall(vim.keymap.del, "n", "3", { buffer = b })
+			pcall(vim.keymap.del, "n", "4", { buffer = b })
+			pcall(vim.keymap.del, "n", "5", { buffer = b })
+			pcall(vim.keymap.del, "n", "y", { buffer = b })
+			pcall(vim.keymap.del, "n", "s", { buffer = b })
+			pcall(vim.keymap.del, "n", "n", { buffer = b })
+		end
+	end
+
+	if response.cancelled then
+		append_text("\n> *Decision:* `Cancelled`\n")
+	elseif response.value ~= nil then
+		append_text("\n> *Decision:* `" .. tostring(response.value) .. "`\n")
+	elseif response.confirmed ~= nil then
+		append_text("\n> *Decision:* `" .. (response.confirmed and "Confirmed" or "Rejected") .. "`\n")
+	end
+
+	response.type = "extension_ui_response"
+	response.id = req.id
+	send_jsonl(response)
+end
+
 local function handle_extension_ui_request(evt)
 	if not evt.id or not evt.method then
 		return
 	end
 
 	if evt.method == "select" then
+		M.state.pending_ui_request = evt
 		local title = evt.title or "Permission Required"
-		append_text("\n> ⚠️ **Permission Requested:** " .. title:gsub("\n", " ") .. "\n")
-		vim.schedule(function()
-			vim.ui.select(evt.options or {}, {
-				prompt = title,
-			}, function(choice)
-				if choice then
-					append_text("> *Decision:* `" .. tostring(choice) .. "`\n")
-					send_jsonl({
-						type = "extension_ui_response",
-						id = evt.id,
-						value = choice,
-					})
-				else
-					append_text("> *Decision:* `Cancelled`\n")
-					send_jsonl({
-						type = "extension_ui_response",
-						id = evt.id,
-						cancelled = true,
-					})
+		local lines = {
+			"",
+			"> ⚠️ **Permission Required:** " .. title:gsub("\n", "\n> "),
+			">",
+			"> *Press a key in the transcript/prompt split to respond:*",
+		}
+		local options = evt.options or {}
+		for i, opt in ipairs(options) do
+			lines[#lines + 1] = string.format("> - **[%d]** %s", i, opt)
+		end
+		lines[#lines + 1] = ""
+		append_text(table.concat(lines, "\n"))
+		vim.notify("[Pi] Permission requested — check transcript split", vim.log.levels.WARN)
+
+		local bufs = { M.state.transcript_buf, M.state.input_buf }
+		for _, b in ipairs(bufs) do
+			if b and vim.api.nvim_buf_is_valid(b) then
+				for i, opt in ipairs(options) do
+					local key = tostring(i)
+					vim.keymap.set("n", key, function()
+						resolve_pending_ui_request({ value = opt })
+					end, { buffer = b, silent = true, desc = "Choose " .. opt })
 				end
-			end)
-		end)
+				vim.keymap.set("n", "y", function()
+					resolve_pending_ui_request({ value = options[1] or "Yes" })
+				end, { buffer = b, silent = true, desc = "Allow" })
+
+				vim.keymap.set("n", "s", function()
+					local opt = options[2] or options[1]
+					for _, o in ipairs(options) do
+						if o:match("session") then
+							opt = o
+							break
+						end
+					end
+					resolve_pending_ui_request({ value = opt })
+				end, { buffer = b, silent = true, desc = "Allow for session" })
+
+				vim.keymap.set("n", "n", function()
+					local opt = options[#options]
+					for _, o in ipairs(options) do
+						if o == "No" or o == "Deny" or o == "Block" then
+							opt = o
+							break
+						end
+					end
+					resolve_pending_ui_request({ value = opt })
+				end, { buffer = b, silent = true, desc = "Deny" })
+			end
+		end
 		return
 	end
 
 	if evt.method == "confirm" then
-		local prompt_text = (evt.title or "Confirm") .. (evt.message and (": " .. evt.message) or "")
-		append_text("\n> ⚠️ **Confirm Requested:** " .. prompt_text .. "\n")
-		vim.schedule(function()
-			vim.ui.select({ "Yes", "No" }, {
-				prompt = prompt_text,
-			}, function(choice)
-				local confirmed = (choice == "Yes")
-				append_text("> *Decision:* `" .. (confirmed and "Confirmed" or "Rejected") .. "`\n")
-				send_jsonl({
-					type = "extension_ui_response",
-					id = evt.id,
-					confirmed = confirmed,
-				})
-			end)
-		end)
+		M.state.pending_ui_request = evt
+		local prompt_text = (evt.title or "Confirm") .. (evt.message and ("\n> " .. evt.message) or "")
+		local lines = {
+			"",
+			"> ⚠️ **Confirm Required:** " .. prompt_text:gsub("\n", "\n> "),
+			">",
+			"> *Press `[y]` to Confirm or `[n]` to Reject in transcript/prompt split.*",
+			"",
+		}
+		append_text(table.concat(lines, "\n"))
+		vim.notify("[Pi] Confirmation requested — check transcript split", vim.log.levels.WARN)
+
+		local bufs = { M.state.transcript_buf, M.state.input_buf }
+		for _, b in ipairs(bufs) do
+			if b and vim.api.nvim_buf_is_valid(b) then
+				vim.keymap.set("n", "y", function()
+					resolve_pending_ui_request({ confirmed = true })
+				end, { buffer = b, silent = true })
+				vim.keymap.set("n", "1", function()
+					resolve_pending_ui_request({ confirmed = true })
+				end, { buffer = b, silent = true })
+				vim.keymap.set("n", "n", function()
+					resolve_pending_ui_request({ confirmed = false })
+				end, { buffer = b, silent = true })
+				vim.keymap.set("n", "2", function()
+					resolve_pending_ui_request({ confirmed = false })
+				end, { buffer = b, silent = true })
+			end
+		end
 		return
 	end
 
 	if evt.method == "input" or evt.method == "editor" then
+		M.state.pending_ui_request = evt
 		local prompt_text = evt.title or "Input Required"
-		append_text("\n[input requested: " .. prompt_text .. "]\n")
-		vim.schedule(function()
-			vim.ui.input({
-				prompt = prompt_text,
-				default = evt.prefill or evt.placeholder or "",
-			}, function(input)
-				if input ~= nil then
-					send_jsonl({
-						type = "extension_ui_response",
-						id = evt.id,
-						value = input,
-					})
-				else
-					send_jsonl({
-						type = "extension_ui_response",
-						id = evt.id,
-						cancelled = true,
-					})
-				end
-			end)
-		end)
+		local lines = {
+			"",
+			"> 📝 **Input Required:** " .. prompt_text,
+			"> *Type your answer in the prompt box below and press `<Enter>`.*",
+			"",
+		}
+		append_text(table.concat(lines, "\n"))
+		vim.notify("[Pi] Input requested — check prompt input", vim.log.levels.WARN)
 		return
 	end
 
@@ -535,6 +602,37 @@ local function setup_panel_keymaps()
 		local text = table.concat(lines, "\n"):gsub("^%s+", ""):gsub("%s+$", "")
 		if text ~= "" then
 			vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "" })
+			if M.state.pending_ui_request then
+				local req = M.state.pending_ui_request
+				if req.method == "input" or req.method == "editor" then
+					resolve_pending_ui_request({ value = text })
+					return
+				elseif req.method == "select" then
+					local idx = tonumber(text)
+					if idx and req.options and req.options[idx] then
+						resolve_pending_ui_request({ value = req.options[idx] })
+						return
+					elseif text:lower() == "y" or text:lower() == "yes" then
+						resolve_pending_ui_request({ value = (req.options and req.options[1]) or "Yes" })
+						return
+					elseif text:lower() == "s" then
+						local opt = (req.options and req.options[2]) or "Yes, for this session"
+						resolve_pending_ui_request({ value = opt })
+						return
+					elseif text:lower() == "n" or text:lower() == "no" then
+						resolve_pending_ui_request({ value = (req.options and req.options[#req.options]) or "No" })
+						return
+					end
+				elseif req.method == "confirm" then
+					if text:lower() == "y" or text:lower() == "yes" or text == "1" then
+						resolve_pending_ui_request({ confirmed = true })
+						return
+					else
+						resolve_pending_ui_request({ confirmed = false })
+						return
+					end
+				end
+			end
 			M.send_prompt(text, M.state.selection)
 		end
 	end
