@@ -38,7 +38,7 @@ local function set_buffer_options(buf)
 	vim.api.nvim_set_option_value("modifiable", true, { buf = buf })
 	vim.api.nvim_set_option_value("swapfile", false, { buf = buf })
 	vim.api.nvim_set_option_value("buflisted", true, { buf = buf })
-	vim.api.nvim_set_option_value("filetype", "pi", { buf = buf })
+	vim.api.nvim_set_option_value("filetype", "markdown", { buf = buf })
 end
 
 local function append_lines(buf, lines)
@@ -172,20 +172,20 @@ local function handle_extension_ui_request(evt)
 
 	if evt.method == "select" then
 		local title = evt.title or "Permission Required"
-		append_text("\n[permission requested: " .. title:gsub("\n", " ") .. "]\n")
+		append_text("\n> ⚠️ **Permission Requested:** " .. title:gsub("\n", " ") .. "\n")
 		vim.schedule(function()
 			vim.ui.select(evt.options or {}, {
 				prompt = title,
 			}, function(choice)
 				if choice then
-					append_text("[permission granted: " .. tostring(choice) .. "]\n")
+					append_text("> *Decision:* `" .. tostring(choice) .. "`\n")
 					send_jsonl({
 						type = "extension_ui_response",
 						id = evt.id,
 						value = choice,
 					})
 				else
-					append_text("[permission cancelled]\n")
+					append_text("> *Decision:* `Cancelled`\n")
 					send_jsonl({
 						type = "extension_ui_response",
 						id = evt.id,
@@ -199,13 +199,13 @@ local function handle_extension_ui_request(evt)
 
 	if evt.method == "confirm" then
 		local prompt_text = (evt.title or "Confirm") .. (evt.message and (": " .. evt.message) or "")
-		append_text("\n[confirm requested: " .. prompt_text .. "]\n")
+		append_text("\n> ⚠️ **Confirm Requested:** " .. prompt_text .. "\n")
 		vim.schedule(function()
 			vim.ui.select({ "Yes", "No" }, {
 				prompt = prompt_text,
 			}, function(choice)
 				local confirmed = (choice == "Yes")
-				append_text("[confirmed: " .. tostring(confirmed) .. "]\n")
+				append_text("> *Decision:* `" .. (confirmed and "Confirmed" or "Rejected") .. "`\n")
 				send_jsonl({
 					type = "extension_ui_response",
 					id = evt.id,
@@ -276,7 +276,7 @@ function M.handle_rpc_event(evt)
 	if evt.type == "agent_start" then
 		M.state.is_streaming = true
 		M.state.status_message = "Pi is thinking..."
-		append_text("\nPi: working...\n")
+		append_text("\n### 🤖 Pi\n")
 		return
 	end
 
@@ -288,7 +288,7 @@ function M.handle_rpc_event(evt)
 
 	if evt.type == "response" then
 		if evt.success == false then
-			append_text("[pi] request failed: " .. tostring(evt.error or "unknown error"))
+			append_text("\n> ❌ **Request Failed:** " .. tostring(evt.error or "unknown error") .. "\n")
 		end
 		return
 	end
@@ -300,7 +300,7 @@ function M.handle_rpc_event(evt)
 
 	if evt.type == "tool_execution_start" then
 		M.state.status_message = "Pi is running a tool..."
-		append_text("[tool: " .. tostring(evt.toolName or "running...") .. "]\n")
+		append_text("\n*Running tool: `" .. tostring(evt.toolName or "tool") .. "`...*\n")
 		return
 	end
 
@@ -479,12 +479,28 @@ function M.send_prompt(prompt_text, selection)
 		return
 	end
 
-	append_text("User: " .. prompt_text)
-
+	local sel = selection or M.state.selection
 	local context = M.state.context or capture_editor_context()
+
+	local prompt_lines = {
+		"",
+		"---",
+		"### 👤 User",
+		prompt_text,
+	}
+	if sel and sel.start_line and sel.end_line then
+		local fname = (context and context.file_path and context.file_path ~= "")
+				and vim.fn.fnamemodify(context.file_path, ":.")
+			or "buffer"
+		table.insert(prompt_lines, "")
+		table.insert(prompt_lines, "*Selection: `" .. fname .. "` (lines " .. sel.start_line .. "-" .. sel.end_line .. ")*")
+	end
+	prompt_lines[#prompt_lines + 1] = ""
+	append_text(table.concat(prompt_lines, "\n"))
+
 	local payload = {
 		type = "prompt",
-		message = build_prompt_payload(prompt_text, selection or M.state.selection, context),
+		message = build_prompt_payload(prompt_text, sel, context),
 	}
 
 	if M.state.is_streaming then
@@ -501,9 +517,9 @@ function M.open_transcript()
 		M.state.transcript_buf = vim.api.nvim_create_buf(false, true)
 		set_buffer_options(M.state.transcript_buf)
 		vim.api.nvim_buf_set_lines(M.state.transcript_buf, 0, -1, false, {
-			"Pi transcript",
+			"# Pi Transcript",
 			"",
-			"Use <leader>ac to ask Pi a question.",
+			"*Press `" .. (M.config.keys.open_prompt or "<leader>ac") .. "` to prompt Pi.*",
 			"",
 		})
 	end
@@ -521,6 +537,8 @@ function M.open_transcript()
 	vim.api.nvim_set_option_value("relativenumber", false, { win = M.state.transcript_win })
 	vim.api.nvim_set_option_value("signcolumn", "no", { win = M.state.transcript_win })
 	vim.api.nvim_set_option_value("wrap", true, { win = M.state.transcript_win })
+	vim.api.nvim_set_option_value("conceallevel", 2, { win = M.state.transcript_win })
+	vim.api.nvim_set_option_value("concealcursor", "nc", { win = M.state.transcript_win })
 end
 
 local function close_popup()
