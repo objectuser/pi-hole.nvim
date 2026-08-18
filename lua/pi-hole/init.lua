@@ -371,24 +371,51 @@ local function get_repo_root(file_path)
 end
 
 local function get_selection_context()
-	local mode = vim.fn.mode():sub(1, 1)
-	if mode ~= "v" and mode ~= "V" and mode ~= "\022" then
+	local mode = vim.fn.mode()
+	local is_visual = (mode == "v" or mode == "V" or mode == "\022" or mode == "s" or mode == "S" or mode == "\019")
+
+	local r1, c1, r2, c2
+	if is_visual then
+		local pos_v = vim.fn.getpos("v")
+		local pos_cur = vim.fn.getpos(".")
+
+		r1, c1 = pos_v[2], pos_v[3]
+		r2, c2 = pos_cur[2], pos_cur[3]
+
+		if r1 > r2 or (r1 == r2 and c1 > c2) then
+			r1, r2 = r2, r1
+			c1, c2 = c2, c1
+		end
+	else
+		r1 = vim.fn.line("'<")
+		r2 = vim.fn.line("'>")
+		c1 = vim.fn.col("'<")
+		c2 = vim.fn.col("'>")
+	end
+
+	if r1 == 0 or r2 == 0 then
 		return nil
 	end
 
-	local start_row = vim.fn.line("'<")
-	local end_row = vim.fn.line("'>")
-	if start_row == 0 or end_row == 0 then
+	local lines = vim.api.nvim_buf_get_lines(0, r1 - 1, r2, false)
+	if #lines == 0 then
 		return nil
 	end
 
-	local start_col = vim.fn.col("'<")
-	local end_col = vim.fn.col("'>")
-	local lines = vim.api.nvim_buf_get_lines(0, start_row - 1, end_row, false)
+	if mode == "v" then
+		if #lines == 1 then
+			lines[1] = string.sub(lines[1], c1, c2)
+		else
+			lines[1] = string.sub(lines[1], c1)
+			lines[#lines] = string.sub(lines[#lines], 1, c2)
+		end
+	end
+
 	local text = table.concat(lines, "\n")
-
 	return {
-		range = start_row .. ":" .. start_col .. "-" .. end_row .. ":" .. end_col,
+		range = r1 .. ":" .. c1 .. "-" .. r2 .. ":" .. c2,
+		start_line = r1,
+		end_line = r2,
 		text = text,
 	}
 end
@@ -424,6 +451,9 @@ local function build_prompt_payload(user_text, selection, context)
 
 	local selection_context = selection or editor_context.selection or get_selection_context()
 	if selection_context then
+		if selection_context.start_line and selection_context.end_line then
+			table.insert(prompt, "selection_lines: " .. selection_context.start_line .. "-" .. selection_context.end_line)
+		end
 		table.insert(prompt, "selection_range: " .. selection_context.range)
 		table.insert(prompt, "")
 		table.insert(prompt, "Selection:")
