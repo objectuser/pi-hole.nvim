@@ -4,6 +4,9 @@ M.config = {
 	keys = {
 		open_transcript = "<leader>aa",
 		open_prompt = "<leader>ac",
+		new_session = "<leader>an",
+		resume_session = "<leader>ar",
+		rename_session = "<leader>as",
 	},
 	rpc = {
 		cmd = { "pi", "--mode", "rpc", "--approve" },
@@ -29,6 +32,10 @@ M.state = {
 	context = nil,
 	status_message = nil,
 	pending_ui_request = nil,
+	current_session_name = "nvim",
+	current_session_file = nil,
+	request_callbacks = {},
+	next_req_id = 1,
 }
 
 local function merge_table(base, override)
@@ -42,6 +49,15 @@ local function set_buffer_options(buf)
 	vim.api.nvim_set_option_value("swapfile", false, { buf = buf })
 	vim.api.nvim_set_option_value("buflisted", true, { buf = buf })
 	vim.api.nvim_set_option_value("filetype", "markdown", { buf = buf })
+end
+
+local function set_input_buffer_options(buf)
+	vim.api.nvim_set_option_value("bufhidden", "hide", { buf = buf })
+	vim.api.nvim_set_option_value("buftype", "nofile", { buf = buf })
+	vim.api.nvim_set_option_value("modifiable", true, { buf = buf })
+	vim.api.nvim_set_option_value("swapfile", false, { buf = buf })
+	vim.api.nvim_set_option_value("buflisted", false, { buf = buf })
+	vim.api.nvim_set_option_value("filetype", "pi_prompt", { buf = buf })
 end
 
 local function append_lines(buf, lines)
@@ -83,6 +99,30 @@ local function append_text(text)
 			vim.api.nvim_win_set_cursor(M.state.transcript_win, { last, 0 })
 		end
 	end)
+end
+
+local function get_sessions_dir()
+	local cwd = vim.fn.getcwd()
+	local slug = "--" .. cwd:gsub("^/", ""):gsub("/", "-") .. "--"
+	local home = vim.fn.expand("~")
+	return home .. "/.pi/agent/sessions/" .. slug
+end
+
+local function send_jsonl(payload, callback)
+	if not M.state.job_id then
+		return false
+	end
+
+	if callback then
+		local req_id = "req-" .. tostring(M.state.next_req_id)
+		M.state.next_req_id = M.state.next_req_id + 1
+		payload.id = req_id
+		M.state.request_callbacks[req_id] = callback
+	end
+
+	local json = vim.json.encode(payload)
+	local ok = pcall(vim.fn.chansend, M.state.job_id, json .. "\n")
+	return ok
 end
 
 local function ensure_pi_session()
@@ -156,16 +196,6 @@ local function ensure_pi_session()
 
 	M.state.job_id = job_id
 	return true
-end
-
-local function send_jsonl(payload)
-	if not M.state.job_id then
-		return false
-	end
-
-	local json = vim.json.encode(payload)
-	local ok = pcall(vim.fn.chansend, M.state.job_id, json .. "\n")
-	return ok
 end
 
 local function resolve_pending_ui_request(response)
@@ -337,6 +367,18 @@ function M.handle_rpc_event(evt)
 		return
 	end
 
+	if evt.type == "response" then
+		if evt.id and M.state.request_callbacks[evt.id] then
+			local cb = M.state.request_callbacks[evt.id]
+			M.state.request_callbacks[evt.id] = nil
+			cb(evt)
+		end
+		if evt.success == false then
+			append_text("\n> ❌ **Request Failed:** " .. tostring(evt.error or "unknown error") .. "\n")
+		end
+		return
+	end
+
 	if evt.type == "extension_ui_request" then
 		handle_extension_ui_request(evt)
 		return
@@ -352,13 +394,6 @@ function M.handle_rpc_event(evt)
 	if evt.type == "agent_settled" then
 		M.state.is_streaming = false
 		M.state.status_message = nil
-		return
-	end
-
-	if evt.type == "response" then
-		if evt.success == false then
-			append_text("\n> ❌ **Request Failed:** " .. tostring(evt.error or "unknown error") .. "\n")
-		end
 		return
 	end
 
@@ -399,13 +434,10 @@ function M.handle_rpc_event(evt)
 			return
 		end
 
-		-- Tool-call deltas contain structured JSON arguments for Pi's internal tool usage.
-		-- They are not user-facing transcript content and should not be rendered raw.
 		if kind == "toolcall_start" or kind == "toolcall_delta" or kind == "toolcall_end" then
 			return
 		end
 
-		-- Ignore all thinking-related updates in the transcript; they are internal model state.
 		if kind:match("thinking") then
 			return
 		end
@@ -581,13 +613,232 @@ function M.send_prompt(prompt_text, selection)
 	send_jsonl(payload)
 end
 
-local function set_input_buffer_options(buf)
-	vim.api.nvim_set_option_value("bufhidden", "hide", { buf = buf })
-	vim.api.nvim_set_option_value("buftype", "nofile", { buf = buf })
-	vim.api.nvim_set_option_value("modifiable", true, { buf = buf })
-	vim.api.nvim_set_option_value("swapfile", false, { buf = buf })
-	vim.api.nvim_set_option_value("buflisted", false, { buf = buf })
-	vim.api.nvim_set_option_value("filetype", "pi_prompt", { buf = buf })
+function M.render_messages_to_transcript(messages)
+	if not M.state.transcript_buf or not vim.api.nvim_buf_is_valid(M.state.transcript_buf) then
+		return
+	end
+
+	local lines = {
+		"# Pi Transcript — " .. (M.state.current_session_name or "Session"),
+		"",
+		"*Type a prompt below and press `<Enter>`.*",
+		"*Use `<C-k>` / `<C-j>` to move between transcript and input.*",
+		"",
+	}
+
+	for _, m in ipairs(messages or {}) do
+		if m.role == "user" then
+			table.insert(lines, "---")
+			table.insert(lines, "### 👤 User")
+			local text = ""
+			if type(m.content) == "string" then
+				text = m.content
+			elseif type(m.content) == "table" then
+				for _, block in ipairs(m.content) do
+					if block.type == "text" then
+						text = text .. (block.text or "")
+					end
+				end
+			end
+			-- Strip out internal context preamble if present
+			local user_req_idx = text:find("User request:\n")
+			if user_req_idx then
+				text = text:sub(user_req_idx + 14)
+			end
+			for _, line in ipairs(vim.split(text, "\n", { plain = true })) do
+				table.insert(lines, line)
+			end
+			table.insert(lines, "")
+		elseif m.role == "assistant" then
+			table.insert(lines, "### 🤖 Pi")
+			if type(m.content) == "string" then
+				for _, line in ipairs(vim.split(m.content, "\n", { plain = true })) do
+					table.insert(lines, line)
+				end
+			elseif type(m.content) == "table" then
+				for _, block in ipairs(m.content) do
+					if block.type == "text" and block.text and block.text ~= "" then
+						for _, line in ipairs(vim.split(block.text, "\n", { plain = true })) do
+							table.insert(lines, line)
+						end
+					elseif block.type == "toolCall" then
+						table.insert(lines, "*Tool call: `" .. tostring(block.name or "tool") .. "`*")
+					end
+				end
+			end
+			table.insert(lines, "")
+		end
+	end
+
+	vim.api.nvim_set_option_value("modifiable", true, { buf = M.state.transcript_buf })
+	vim.api.nvim_buf_set_lines(M.state.transcript_buf, 0, -1, false, lines)
+
+	if M.state.transcript_win and vim.api.nvim_win_is_valid(M.state.transcript_win) then
+		local last = vim.api.nvim_buf_line_count(M.state.transcript_buf)
+		vim.api.nvim_win_set_cursor(M.state.transcript_win, { last, 0 })
+	end
+end
+
+function M.reload_transcript()
+	send_jsonl({ type = "get_state" }, function(res)
+		if res and res.data then
+			if res.data.sessionName then
+				M.state.current_session_name = res.data.sessionName
+			end
+			if res.data.sessionFile then
+				M.state.current_session_file = res.data.sessionFile
+			end
+		end
+		send_jsonl({ type = "get_messages" }, function(msg_res)
+			if msg_res and msg_res.data and msg_res.data.messages then
+				vim.schedule(function()
+					M.render_messages_to_transcript(msg_res.data.messages)
+				end)
+			end
+		end)
+	end)
+end
+
+function M.new_session()
+	ensure_pi_session()
+	send_jsonl({ type = "new_session" }, function(res)
+		vim.schedule(function()
+			M.state.current_session_name = "new session"
+			if M.state.transcript_buf and vim.api.nvim_buf_is_valid(M.state.transcript_buf) then
+				vim.api.nvim_set_option_value("modifiable", true, { buf = M.state.transcript_buf })
+				vim.api.nvim_buf_set_lines(M.state.transcript_buf, 0, -1, false, {
+					"# Pi Transcript — (New Session)",
+					"",
+					"*Type a prompt below and press `<Enter>`.*",
+					"*Use `<C-k>` / `<C-j>` to move between transcript and input.*",
+					"",
+				})
+			end
+			vim.notify("[Pi] Started new session", vim.log.levels.INFO)
+		end)
+	end)
+end
+
+function M.rename_session()
+	ensure_pi_session()
+	vim.ui.input({
+		prompt = "Rename Pi Session: ",
+		default = M.state.current_session_name or "",
+	}, function(name)
+		if name and vim.trim(name) ~= "" then
+			name = vim.trim(name)
+			send_jsonl({ type = "set_session_name", name = name }, function(res)
+				vim.schedule(function()
+					M.state.current_session_name = name
+					vim.notify("[Pi] Session renamed to: " .. name, vim.log.levels.INFO)
+					M.reload_transcript()
+				end)
+			end)
+		end
+	end)
+end
+
+function M.list_sessions()
+	local sdir = get_sessions_dir()
+	if vim.fn.isdirectory(sdir) == 0 then
+		return {}
+	end
+
+	local files = vim.fn.globpath(sdir, "*.jsonl", false, true)
+	table.sort(files, function(a, b)
+		return a > b
+	end)
+
+	local sessions = {}
+	for _, fpath in ipairs(files) do
+		local fname = vim.fn.fnamemodify(fpath, ":t")
+		local sname = nil
+		local first_prompt = nil
+		local msg_count = 0
+
+		local lines = vim.fn.readfile(fpath, "", 20)
+		for _, line in ipairs(lines) do
+			local ok, obj = pcall(vim.json.decode, line)
+			if ok and type(obj) == "table" then
+				if obj.type == "session_info" and obj.name then
+					sname = obj.name
+				elseif obj.type == "message" then
+					local m = obj.message or {}
+					if m.role == "user" and not first_prompt then
+						if type(m.content) == "string" then
+							first_prompt = m.content
+						elseif type(m.content) == "table" and #m.content > 0 then
+							first_prompt = m.content[1].text or ""
+						end
+						if first_prompt then
+							local uidx = first_prompt:find("User request:\n")
+							if uidx then
+								first_prompt = first_prompt:sub(uidx + 14)
+							end
+							first_prompt = first_prompt:gsub("\n", " ")
+							if #first_prompt > 45 then
+								first_prompt = first_prompt:sub(1, 42) .. "..."
+							end
+						end
+					end
+					if m.role == "user" or m.role == "assistant" then
+						msg_count = msg_count + 1
+					end
+				end
+			end
+		end
+
+		local display = string.format(
+			"%-18s │ %-45s │ %s",
+			sname or "(unnamed)",
+			first_prompt or "(no messages)",
+			fname:sub(1, 16)
+		)
+
+		table.insert(sessions, {
+			path = fpath,
+			name = sname,
+			first_prompt = first_prompt,
+			display = display,
+		})
+	end
+	return sessions
+end
+
+function M.resume_session()
+	ensure_pi_session()
+	local sessions = M.list_sessions()
+	if #sessions == 0 then
+		vim.notify("[Pi] No saved sessions found for this project", vim.log.levels.WARN)
+		return
+	end
+
+	local items = {}
+	for _, s in ipairs(sessions) do
+		table.insert(items, s.display)
+	end
+
+	vim.ui.select(items, {
+		prompt = "Resume Pi Session:",
+	}, function(choice, idx)
+		if choice and idx and sessions[idx] then
+			local target = sessions[idx]
+			send_jsonl({
+				type = "switch_session",
+				sessionPath = target.path,
+			}, function(res)
+				vim.schedule(function()
+					if target.name then
+						M.state.current_session_name = target.name
+					end
+					M.state.current_session_file = target.path
+					vim.notify("[Pi] Switched to session: " .. (target.name or target.path), vim.log.levels.INFO)
+					M.open_transcript()
+					M.reload_transcript()
+				end)
+			end)
+		end
+	end)
 end
 
 local function setup_panel_keymaps()
@@ -670,7 +921,7 @@ function M.open_transcript()
 		pcall(vim.api.nvim_buf_set_name, M.state.transcript_buf, "[Pi Transcript]")
 		set_buffer_options(M.state.transcript_buf)
 		vim.api.nvim_buf_set_lines(M.state.transcript_buf, 0, -1, false, {
-			"# Pi Transcript",
+			"# Pi Transcript — " .. (M.state.current_session_name or "Session"),
 			"",
 			"*Type a prompt below and press `<Enter>`.*",
 			"*Use `<C-k>` / `<C-j>` to move between transcript and input.*",
@@ -756,7 +1007,6 @@ local function show_prompt_popup()
 	vim.api.nvim_set_option_value("modifiable", true, { buf = buf })
 	vim.api.nvim_set_option_value("filetype", "pi_prompt", { buf = buf })
 
-	-- Build contextual title
 	local context = M.state.context or capture_editor_context()
 	local sel = M.state.selection or (context and context.selection)
 	local file_path = context and context.file_path or ""
@@ -846,15 +1096,37 @@ function M.open_prompt()
 end
 
 local function setup_keymaps()
-	vim.keymap.set("n", M.config.keys.open_transcript, function()
-		M.open_transcript()
-	end, { silent = true, desc = "Open Pi transcript" })
+	if M.config.keys.open_transcript then
+		vim.keymap.set("n", M.config.keys.open_transcript, function()
+			M.open_transcript()
+		end, { silent = true, desc = "Open Pi transcript" })
+	end
 
-	vim.keymap.set({ "n", "v", "x" }, M.config.keys.open_prompt, function()
-		M.state.selection = get_selection_context()
-		M.state.context = capture_editor_context()
-		M.open_prompt()
-	end, { silent = true, desc = "Open Pi prompt popup" })
+	if M.config.keys.open_prompt then
+		vim.keymap.set({ "n", "v", "x" }, M.config.keys.open_prompt, function()
+			M.state.selection = get_selection_context()
+			M.state.context = capture_editor_context()
+			M.open_prompt()
+		end, { silent = true, desc = "Open Pi prompt popup" })
+	end
+
+	if M.config.keys.new_session then
+		vim.keymap.set("n", M.config.keys.new_session, function()
+			M.new_session()
+		end, { silent = true, desc = "Start new Pi session" })
+	end
+
+	if M.config.keys.resume_session then
+		vim.keymap.set("n", M.config.keys.resume_session, function()
+			M.resume_session()
+		end, { silent = true, desc = "Resume previous Pi session" })
+	end
+
+	if M.config.keys.rename_session then
+		vim.keymap.set("n", M.config.keys.rename_session, function()
+			M.rename_session()
+		end, { silent = true, desc = "Rename current Pi session" })
+	end
 end
 
 function M.setup(opts)
@@ -869,6 +1141,18 @@ function M.setup(opts)
 
 	vim.api.nvim_create_user_command("PiPrompt", function()
 		M.open_prompt()
+	end, {})
+
+	vim.api.nvim_create_user_command("PiSessionNew", function()
+		M.new_session()
+	end, {})
+
+	vim.api.nvim_create_user_command("PiSessionRename", function()
+		M.rename_session()
+	end, {})
+
+	vim.api.nvim_create_user_command("PiSessionResume", function()
+		M.resume_session()
 	end, {})
 
 	setup_keymaps()

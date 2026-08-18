@@ -1,87 +1,57 @@
 # pi-hole.nvim
 
-A lightweight Neovim plugin for sending prompts to Pi over Pi's RPC mode.
+An interactive Neovim plugin for pairing with [Pi](https://pi.dev) using Pi's headless RPC mode.
 
-Features:
-- right-side transcript split
-- quick prompt popup
-- file + selection context included in the prompt payload
-- configurable keymaps
-- transparent use of Pi's JSONL RPC protocol
+## Features
+
+- **Sidebar Panel (`<leader>aa`)**: Live right-side Markdown transcript with an integrated 4-line prompt input box.
+- **Floating Command Popup (`<leader>ac`)**: Quick floating prompt box with visual selection & line-number awareness.
+- **Interactive Permissions in Transcript**: Pi tool permissions (e.g. `pi-permission-system`) are routed to the transcript buffer without disrupting your active editing buffer.
+- **Session Management**:
+  - **Resume Session (`<leader>ar` / `:PiSessionResume`)**: Browse and load previous sessions for your current project with full history reload.
+  - **Rename Session (`<leader>as` / `:PiSessionRename`)**: Dynamically rename the active Pi session.
+  - **New Session (`<leader>an` / `:PiSessionNew`)**: Reset to a clean session state.
+- **Full Markdown Rendering**: Native `filetype=markdown` for syntax-highlighted code blocks, headers, and tool status.
 
 ## Installation
 
-Using lazy.nvim:
+Using [lazy.nvim](https://github.com/folke/lazy.nvim):
 
 ```lua
-{
-  dir = "/Users/Kevin/Projects/pi-hole/pi-hole.nvim",
+return {
+  dir = "/Users/Kevin/Projects/pi-hole.nvim",
   name = "pi-hole.nvim",
-  config = function()
-    require("pi-hole").setup({
-      keys = {
-        open_transcript = "<leader>aa",
-        open_prompt = "<leader>ac",
-      },
-    })
+  opts = {
+    keys = {
+      open_transcript = "<leader>aa",
+      open_prompt = "<leader>ac",
+      new_session = "<leader>an",
+      resume_session = "<leader>ar",
+      rename_session = "<leader>as",
+    },
+    rpc = {
+      cmd = { "pi", "--mode", "rpc", "--approve" },
+      session_name = "nvim",
+    },
+    ui = {
+      transcript_width = 56,
+      popup_height = 4,
+    },
+  },
+  config = function(_, opts)
+    require("pi-hole").setup(opts)
   end,
 }
 ```
 
-Or with a local runtime path:
+## Keymaps & Commands
 
-```bash
-mkdir -p ~/.config/nvim/lua
-ln -s /Users/Kevin/Projects/pi-hole/pi-hole.nvim ~/.config/nvim/pi-hole.nvim
-```
-
-Then in your `init.lua`:
-
-```lua
-require("pi-hole").setup()
-```
-
-## Usage
-
-- `<leader>aa`: open or focus the Pi transcript panel
-- `<leader>ac`: open the prompt popup
-
-The popup sends the current prompt to Pi via RPC and appends it to the transcript.
-If a visual selection is active, the selected text and range are included in the prompt context.
-
-## Configuration
-
-```lua
-require("pi-hole").setup({
-  keys = {
-    open_transcript = "<leader>aa",
-    open_prompt = "<leader>ac",
-  },
-  rpc = {
-    cmd = { "pi", "--mode", "rpc" },
-    session_name = "nvim",
-  },
-  ui = {
-    transcript_width = 56,
-    popup_height = 4,
-  },
-})
-```
-
-## Notes
-
-This plugin follows Pi's RPC protocol requirements:
-- JSONL payloads over stdin/stdout
-- newline-delimited records only
-- prompt payloads are plain strings sent as `{"type":"prompt","message":"..."}`
-- editor context is embedded in the message so the model sees repository/file/range metadata
-
-## Status
-
-This is a working MVP plugin skeleton intended to be extended to support:
-- markdown rendering in the transcript
-- streaming assistant output
-- richer session restoration
-- command history
-- better popup cancel logic
-- session-specific transcripts
+| Keymap | Command | Description |
+|---|---|---|
+| `<leader>aa` | `:PiOpenTranscript` | Open sidebar transcript & focus prompt input |
+| `<leader>ac` | `:PiPrompt` | Open floating prompt popup (selection-aware) |
+| `<leader>ar` | `:PiSessionResume` | Browse & switch to a previous project session |
+| `<leader>as` | `:PiSessionRename` | Rename the current Pi session |
+| `<leader>an` | `:PiSessionNew` | Start a fresh session |
+| `<C-k>` / `<C-j>` | — | Switch between transcript and input in the sidebar |
+| `1` / `2` / `y` / `s` / `n` | — | Respond to permission prompts in the transcript |
