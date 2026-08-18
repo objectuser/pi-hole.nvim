@@ -19,6 +19,8 @@ M.state = {
 	job_id = nil,
 	transcript_buf = nil,
 	transcript_win = nil,
+	input_buf = nil,
+	input_win = nil,
 	pending = "",
 	popup = nil,
 	message_buffer = "",
@@ -512,24 +514,95 @@ function M.send_prompt(prompt_text, selection)
 	send_jsonl(payload)
 end
 
+local function set_input_buffer_options(buf)
+	vim.api.nvim_set_option_value("bufhidden", "hide", { buf = buf })
+	vim.api.nvim_set_option_value("buftype", "nofile", { buf = buf })
+	vim.api.nvim_set_option_value("modifiable", true, { buf = buf })
+	vim.api.nvim_set_option_value("swapfile", false, { buf = buf })
+	vim.api.nvim_set_option_value("buflisted", false, { buf = buf })
+	vim.api.nvim_set_option_value("filetype", "pi_prompt", { buf = buf })
+end
+
+local function setup_panel_keymaps()
+	if not M.state.input_buf or not vim.api.nvim_buf_is_valid(M.state.input_buf) then
+		return
+	end
+
+	local buf = M.state.input_buf
+
+	local function submit_input()
+		local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+		local text = table.concat(lines, "\n"):gsub("^%s+", ""):gsub("%s+$", "")
+		if text ~= "" then
+			vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "" })
+			M.send_prompt(text, M.state.selection)
+		end
+	end
+
+	vim.keymap.set("n", "<CR>", submit_input, { buffer = buf, silent = true, desc = "Submit Pi prompt" })
+	vim.keymap.set("i", "<CR>", submit_input, { buffer = buf, silent = true, desc = "Submit Pi prompt" })
+	vim.keymap.set("i", "<S-CR>", "<CR>", { buffer = buf, silent = true })
+
+	vim.keymap.set("n", "<C-k>", function()
+		if M.state.transcript_win and vim.api.nvim_win_is_valid(M.state.transcript_win) then
+			vim.api.nvim_set_current_win(M.state.transcript_win)
+		end
+	end, { buffer = buf, silent = true, desc = "Jump to transcript" })
+
+	if M.state.transcript_buf and vim.api.nvim_buf_is_valid(M.state.transcript_buf) then
+		vim.keymap.set("n", "<C-j>", function()
+			if M.state.input_win and vim.api.nvim_win_is_valid(M.state.input_win) then
+				vim.api.nvim_set_current_win(M.state.input_win)
+				vim.cmd("startinsert")
+			end
+		end, { buffer = M.state.transcript_buf, silent = true, desc = "Jump to prompt input" })
+
+		vim.keymap.set("n", "i", function()
+			if M.state.input_win and vim.api.nvim_win_is_valid(M.state.input_win) then
+				vim.api.nvim_set_current_win(M.state.input_win)
+				vim.cmd("startinsert")
+			end
+		end, { buffer = M.state.transcript_buf, silent = true, desc = "Focus prompt input" })
+	end
+end
+
 function M.open_transcript()
 	if not M.state.transcript_buf or not vim.api.nvim_buf_is_valid(M.state.transcript_buf) then
 		M.state.transcript_buf = vim.api.nvim_create_buf(false, true)
+		pcall(vim.api.nvim_buf_set_name, M.state.transcript_buf, "[Pi Transcript]")
 		set_buffer_options(M.state.transcript_buf)
 		vim.api.nvim_buf_set_lines(M.state.transcript_buf, 0, -1, false, {
 			"# Pi Transcript",
 			"",
-			"*Press `" .. (M.config.keys.open_prompt or "<leader>ac") .. "` to prompt Pi.*",
+			"*Type a prompt below and press `<Enter>`.*",
+			"*Use `<C-k>` / `<C-j>` to move between transcript and input.*",
 			"",
 		})
 	end
 
-	if M.state.transcript_win and vim.api.nvim_win_is_valid(M.state.transcript_win) then
-		vim.api.nvim_set_current_win(M.state.transcript_win)
+	if not M.state.input_buf or not vim.api.nvim_buf_is_valid(M.state.input_buf) then
+		M.state.input_buf = vim.api.nvim_create_buf(false, true)
+		pcall(vim.api.nvim_buf_set_name, M.state.input_buf, "[Pi Prompt]")
+		set_input_buffer_options(M.state.input_buf)
+		vim.api.nvim_buf_set_lines(M.state.input_buf, 0, -1, false, { "" })
+	end
+
+	local transcript_open = M.state.transcript_win and vim.api.nvim_win_is_valid(M.state.transcript_win)
+	local input_open = M.state.input_win and vim.api.nvim_win_is_valid(M.state.input_win)
+
+	if transcript_open and input_open then
+		local cur_win = vim.api.nvim_get_current_win()
+		if cur_win == M.state.input_win then
+			vim.cmd("startinsert")
+		else
+			vim.api.nvim_set_current_win(M.state.input_win)
+			vim.cmd("startinsert")
+		end
 		return
 	end
 
-	vim.cmd("vsplit")
+	-- Create right vertical split for the transcript
+	vim.cmd("botright vsplit")
 	M.state.transcript_win = vim.api.nvim_get_current_win()
 	vim.api.nvim_win_set_buf(M.state.transcript_win, M.state.transcript_buf)
 	vim.api.nvim_win_set_width(M.state.transcript_win, M.config.ui.transcript_width)
@@ -539,6 +612,25 @@ function M.open_transcript()
 	vim.api.nvim_set_option_value("wrap", true, { win = M.state.transcript_win })
 	vim.api.nvim_set_option_value("conceallevel", 2, { win = M.state.transcript_win })
 	vim.api.nvim_set_option_value("concealcursor", "nc", { win = M.state.transcript_win })
+	vim.api.nvim_set_option_value("winfixwidth", true, { win = M.state.transcript_win })
+
+	-- Create bottom split for input
+	vim.cmd("belowright split")
+	M.state.input_win = vim.api.nvim_get_current_win()
+	vim.api.nvim_win_set_buf(M.state.input_win, M.state.input_buf)
+	local input_height = math.max(2, math.floor(M.config.ui.popup_height or 4))
+	vim.api.nvim_win_set_height(M.state.input_win, input_height)
+	vim.api.nvim_set_option_value("number", false, { win = M.state.input_win })
+	vim.api.nvim_set_option_value("relativenumber", false, { win = M.state.input_win })
+	vim.api.nvim_set_option_value("signcolumn", "no", { win = M.state.input_win })
+	vim.api.nvim_set_option_value("wrap", true, { win = M.state.input_win })
+	vim.api.nvim_set_option_value("winfixheight", true, { win = M.state.input_win })
+	vim.api.nvim_set_option_value("winfixwidth", true, { win = M.state.input_win })
+
+	setup_panel_keymaps()
+
+	vim.api.nvim_set_current_win(M.state.input_win)
+	vim.cmd("startinsert")
 end
 
 local function close_popup()
@@ -560,6 +652,7 @@ local function show_prompt_popup()
 	local col = math.floor((vim.o.columns - width) / 2)
 
 	local buf = vim.api.nvim_create_buf(false, true)
+	pcall(vim.api.nvim_buf_set_name, buf, "[Pi Command]")
 	vim.api.nvim_set_option_value("bufhidden", "wipe", { buf = buf })
 	vim.api.nvim_set_option_value("buftype", "nofile", { buf = buf })
 	vim.api.nvim_set_option_value("modifiable", true, { buf = buf })
@@ -572,6 +665,8 @@ local function show_prompt_popup()
 		width = width,
 		height = height,
 		border = "single",
+		title = " Ask Pi ",
+		title_pos = "center",
 		focusable = true,
 		style = "minimal",
 	})
