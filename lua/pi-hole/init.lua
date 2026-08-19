@@ -60,15 +60,6 @@ local function set_input_buffer_options(buf)
 	vim.api.nvim_set_option_value("filetype", "pi_prompt", { buf = buf })
 end
 
-local function append_lines(buf, lines)
-	if not buf or not vim.api.nvim_buf_is_valid(buf) then
-		return
-	end
-
-	vim.api.nvim_set_option_value("modifiable", true, { buf = buf })
-	vim.api.nvim_buf_set_lines(buf, -1, -1, false, lines)
-end
-
 local function append_text(text)
 	vim.schedule(function()
 		if not M.state.transcript_buf or not vim.api.nvim_buf_is_valid(M.state.transcript_buf) then
@@ -79,24 +70,18 @@ local function append_text(text)
 			return
 		end
 
-		local lines = vim.split(text, "\n", { plain = true })
-		if #lines == 0 then
-			return
-		end
+		vim.api.nvim_set_option_value("modifiable", true, { buf = M.state.transcript_buf })
 
-		local last_line = vim.api.nvim_buf_get_lines(M.state.transcript_buf, -2, -1, false)
-		local current_line = last_line[1] or ""
-		if current_line ~= "" and not string.match(text, "^%s") then
-			local first = lines[1]
-			lines[1] = current_line .. first
-			vim.api.nvim_buf_set_lines(M.state.transcript_buf, -2, -1, false, lines)
-		else
-			append_lines(M.state.transcript_buf, lines)
-		end
+		local line_count = vim.api.nvim_buf_line_count(M.state.transcript_buf)
+		local last_line = vim.api.nvim_buf_get_lines(M.state.transcript_buf, line_count - 1, line_count, false)[1] or ""
+		local parts = vim.split(text, "\n", { plain = true })
+
+		parts[1] = last_line .. parts[1]
+		vim.api.nvim_buf_set_lines(M.state.transcript_buf, line_count - 1, line_count, false, parts)
 
 		if M.state.transcript_win and vim.api.nvim_win_is_valid(M.state.transcript_win) then
-			local last = vim.api.nvim_buf_line_count(M.state.transcript_buf)
-			vim.api.nvim_win_set_cursor(M.state.transcript_win, { last, 0 })
+			local new_last = vim.api.nvim_buf_line_count(M.state.transcript_buf)
+			vim.api.nvim_win_set_cursor(M.state.transcript_win, { new_last, 0 })
 		end
 	end)
 end
@@ -355,13 +340,6 @@ local function handle_extension_ui_request(evt)
 	end
 end
 
-local function flush_message_buffer()
-	if M.state.message_buffer ~= "" then
-		append_text(M.state.message_buffer)
-		M.state.message_buffer = ""
-	end
-end
-
 function M.handle_rpc_event(evt)
 	if not evt or type(evt) ~= "table" then
 		return
@@ -420,17 +398,12 @@ function M.handle_rpc_event(evt)
 
 		if kind == "text_delta" then
 			if delta ~= "" then
-				M.state.message_buffer = M.state.message_buffer .. delta
+				append_text(delta)
 			end
 			return
 		end
 
-		if kind == "text_start" then
-			return
-		end
-
-		if kind == "text_end" then
-			flush_message_buffer()
+		if kind == "text_start" or kind == "text_end" then
 			return
 		end
 
@@ -446,7 +419,6 @@ function M.handle_rpc_event(evt)
 	end
 
 	if evt.type == "message_end" then
-		flush_message_buffer()
 		append_text("\n")
 		return
 	end
