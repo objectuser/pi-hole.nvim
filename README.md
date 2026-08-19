@@ -5,7 +5,9 @@ An interactive Neovim plugin for pairing with [Pi](https://pi.dev) using Pi's he
 ## Features
 
 - **Sidebar Panel (`<leader>aa`)**: Live right-side Markdown transcript with an integrated 4-line prompt input box.
-- **Floating Command Popup (`<leader>ac`)**: Quick floating prompt box with visual selection & line-number awareness.
+- **Floating Command Popup (`<leader>ac`)**: Quick floating prompt box with visual selection & line-number context awareness.
+- **Real-Time Token Streaming**: LLM output streams live into the Markdown buffer token-by-token.
+- **Model & Reasoning Selection (`<leader>am` / `<leader>at`)**: Switch models and thinking levels dynamically inside Neovim.
 - **Interactive Permissions in Transcript**: Pi tool permissions (e.g. `pi-permission-system`) are routed to the transcript buffer without disrupting your active editing buffer.
 - **Session Management**:
   - **Resume Session (`<leader>ar` / `:PiSessionResume`)**: Browse and load previous sessions for your current project with full history reload.
@@ -28,6 +30,8 @@ return {
       new_session = "<leader>an",
       resume_session = "<leader>ar",
       rename_session = "<leader>as",
+      select_model = "<leader>am",
+      select_thinking = "<leader>at",
     },
     rpc = {
       cmd = { "pi", "--mode", "rpc", "--approve" },
@@ -50,6 +54,8 @@ return {
 |---|---|---|
 | `<leader>aa` | `:PiOpenTranscript` | Open sidebar transcript & focus prompt input |
 | `<leader>ac` | `:PiPrompt` | Open floating prompt popup (selection-aware) |
+| `<leader>am` | `:PiModel` | Select / switch active LLM model |
+| `<leader>at` | `:PiThinking` | Set reasoning / thinking level (`off`, `low`, `medium`, `high`, `max`) |
 | `<leader>ar` | `:PiSessionResume` | Browse & switch to a previous project session |
 | `<leader>as` | `:PiSessionRename` | Rename the current Pi session |
 | `<leader>an` | `:PiSessionNew` | Start a fresh session |

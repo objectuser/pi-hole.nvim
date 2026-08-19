@@ -7,6 +7,8 @@ M.config = {
 		new_session = "<leader>an",
 		resume_session = "<leader>ar",
 		rename_session = "<leader>as",
+		select_model = "<leader>am",
+		select_thinking = "<leader>at",
 	},
 	rpc = {
 		cmd = { "pi", "--mode", "rpc", "--approve" },
@@ -34,6 +36,8 @@ M.state = {
 	pending_ui_request = nil,
 	current_session_name = "nvim",
 	current_session_file = nil,
+	current_model = nil,
+	current_thinking_level = nil,
 	request_callbacks = {},
 	next_req_id = 1,
 }
@@ -89,6 +93,25 @@ end
 local function get_sessions_dir()
 	local cwd = vim.fn.getcwd()
 	local slug = "--" .. cwd:gsub("^/", ""):gsub("/", "-") .. "--"
+
+	-- Priority 1: Explicit config override or --session-dir flag
+	if M.config.rpc and M.config.rpc.session_dir then
+		return vim.fn.expand(M.config.rpc.session_dir) .. "/" .. slug
+	end
+
+	-- Priority 2: PI_CODING_AGENT_SESSION_DIR env var
+	local env_session_dir = vim.env.PI_CODING_AGENT_SESSION_DIR
+	if env_session_dir and env_session_dir ~= "" then
+		return vim.fn.expand(env_session_dir) .. "/" .. slug
+	end
+
+	-- Priority 3: PI_CODING_AGENT_DIR / PI_CONFIG_DIR env var
+	local env_agent_dir = vim.env.PI_CODING_AGENT_DIR or vim.env.PI_CONFIG_DIR
+	if env_agent_dir and env_agent_dir ~= "" then
+		return vim.fn.expand(env_agent_dir) .. "/sessions/" .. slug
+	end
+
+	-- Priority 4: Default ~/.pi/agent/sessions/
 	local home = vim.fn.expand("~")
 	return home .. "/.pi/agent/sessions/" .. slug
 end
@@ -180,6 +203,20 @@ local function ensure_pi_session()
 	end
 
 	M.state.job_id = job_id
+	-- Query initial model/session state from Pi
+	send_jsonl({ type = "get_state" }, function(res)
+		if res and res.data then
+			if res.data.model and res.data.model.id then
+				M.state.current_model = res.data.model.id
+			end
+			if res.data.thinkingLevel then
+				M.state.current_thinking_level = res.data.thinkingLevel
+			end
+			if res.data.sessionName then
+				M.state.current_session_name = res.data.sessionName
+			end
+		end
+	end)
 	return true
 end
 
@@ -376,6 +413,9 @@ function M.handle_rpc_event(evt)
 	end
 
 	if evt.type == "message_start" then
+		if evt.message and evt.message.model then
+			M.state.current_model = evt.message.model
+		end
 		M.state.message_buffer = ""
 		return
 	end
@@ -585,13 +625,25 @@ function M.send_prompt(prompt_text, selection)
 	send_jsonl(payload)
 end
 
+
+local function get_model_display()
+	local m = M.state.current_model or vim.env.PI_MODEL or "pi"
+	-- If model has provider/name, shorten to model name for compact display if needed
+	local short_m = m:match("/([^/]+)$") or m
+	if M.state.current_thinking_level and M.state.current_thinking_level ~= "off" then
+		return string.format("%s (%s)", short_m, M.state.current_thinking_level)
+	end
+	return short_m
+end
+
 function M.render_messages_to_transcript(messages)
 	if not M.state.transcript_buf or not vim.api.nvim_buf_is_valid(M.state.transcript_buf) then
 		return
 	end
 
+	local model_info = get_model_display()
 	local lines = {
-		"# Pi Transcript — " .. (M.state.current_session_name or "Session"),
+		"# Pi Transcript — " .. (M.state.current_session_name or "Session") .. " [" .. model_info .. "]",
 		"",
 		"*Type a prompt below and press `<Enter>`.*",
 		"*Use `<C-k>` / `<C-j>` to move between transcript and input.*",
@@ -654,6 +706,12 @@ end
 function M.reload_transcript()
 	send_jsonl({ type = "get_state" }, function(res)
 		if res and res.data then
+			if res.data.model and res.data.model.id then
+				M.state.current_model = res.data.model.id
+			end
+			if res.data.thinkingLevel then
+				M.state.current_thinking_level = res.data.thinkingLevel
+			end
 			if res.data.sessionName then
 				M.state.current_session_name = res.data.sessionName
 			end
@@ -777,6 +835,85 @@ function M.list_sessions()
 	return sessions
 end
 
+
+function M.select_model()
+	ensure_pi_session()
+	send_jsonl({ type = "get_available_models" }, function(res)
+		if not res or not res.data or not res.data.models then
+			vim.notify("[Pi] Failed to fetch available models", vim.log.levels.WARN)
+			return
+		end
+
+		local models = res.data.models
+		if #models == 0 then
+			vim.notify("[Pi] No models available", vim.log.levels.WARN)
+			return
+		end
+
+		local items = {}
+		for _, m in ipairs(models) do
+			local provider = m.provider or "unknown"
+			local id = m.id or m.name or "unknown"
+			local desc = string.format("%-14s │ %s", provider, id)
+			table.insert(items, desc)
+		end
+
+		vim.schedule(function()
+			vim.ui.select(items, {
+				prompt = "Select Pi Model (" .. (M.state.current_model or "current") .. "):",
+			}, function(choice, idx)
+				if choice and idx and models[idx] then
+					local target = models[idx]
+					send_jsonl({
+						type = "set_model",
+						provider = target.provider,
+						modelId = target.id,
+					}, function(set_res)
+						vim.schedule(function()
+							if set_res and set_res.success then
+								M.state.current_model = target.id
+								vim.notify("[Pi] Model switched to: " .. target.id, vim.log.levels.INFO)
+								M.reload_transcript()
+							else
+								vim.notify("[Pi] Failed to switch model", vim.log.levels.ERROR)
+							end
+						end)
+					end)
+				end
+			end)
+		end)
+	end)
+end
+
+function M.select_thinking()
+	ensure_pi_session()
+	send_jsonl({ type = "get_available_thinking_levels" }, function(res)
+		local levels = (res and res.data and res.data.levels) or { "off", "minimal", "low", "medium", "high", "xhigh", "max" }
+		vim.schedule(function()
+			vim.ui.select(levels, {
+				prompt = "Select Thinking Level (" .. (M.state.current_thinking_level or "medium") .. "):",
+			}, function(choice)
+				if choice then
+					send_jsonl({
+						type = "set_thinking_level",
+						level = choice,
+					}, function(set_res)
+						vim.schedule(function()
+							if set_res and set_res.success then
+								M.state.current_thinking_level = choice
+								vim.notify("[Pi] Thinking level set to: " .. choice, vim.log.levels.INFO)
+								M.reload_transcript()
+							else
+								vim.notify("[Pi] Failed to set thinking level", vim.log.levels.ERROR)
+							end
+						end)
+					end)
+				end
+			end)
+		end)
+	end)
+end
+
 function M.resume_session()
 	ensure_pi_session()
 	local sessions = M.list_sessions()
@@ -892,8 +1029,9 @@ function M.open_transcript()
 		M.state.transcript_buf = vim.api.nvim_create_buf(false, true)
 		pcall(vim.api.nvim_buf_set_name, M.state.transcript_buf, "[Pi Transcript]")
 		set_buffer_options(M.state.transcript_buf)
+		local model_info = get_model_display()
 		vim.api.nvim_buf_set_lines(M.state.transcript_buf, 0, -1, false, {
-			"# Pi Transcript — " .. (M.state.current_session_name or "Session"),
+			"# Pi Transcript — " .. (M.state.current_session_name or "Session") .. " [" .. model_info .. "]",
 			"",
 			"*Type a prompt below and press `<Enter>`.*",
 			"*Use `<C-k>` / `<C-j>` to move between transcript and input.*",
@@ -984,23 +1122,24 @@ local function show_prompt_popup()
 	local file_path = context and context.file_path or ""
 	local fname = file_path ~= "" and vim.fn.fnamemodify(file_path, ":.") or "[No Name]"
 
-	local title_str = " Ask Pi "
+	local model_tag = get_model_display()
+	local title_str = string.format(" Ask Pi [%s] ", model_tag)
 	if sel and sel.start_line and sel.end_line then
 		if sel.start_line == sel.end_line then
-			title_str = string.format(" Ask Pi │ %s (line %d) ", fname, sel.start_line)
+			title_str = string.format(" Ask Pi [%s] │ %s (line %d) ", model_tag, fname, sel.start_line)
 		else
-			title_str = string.format(" Ask Pi │ %s (lines %d-%d) ", fname, sel.start_line, sel.end_line)
+			title_str = string.format(" Ask Pi [%s] │ %s (lines %d-%d) ", model_tag, fname, sel.start_line, sel.end_line)
 		end
 	elseif context and context.cursor then
-		title_str = string.format(" Ask Pi │ %s (line %d) ", fname, context.cursor[1])
+		title_str = string.format(" Ask Pi [%s] │ %s (line %d) ", model_tag, fname, context.cursor[1])
 	end
 
 	if #title_str > width - 4 then
 		local base_name = file_path ~= "" and vim.fn.fnamemodify(file_path, ":t") or "[No Name]"
 		if sel and sel.start_line and sel.end_line then
-			title_str = string.format(" Ask Pi │ %s (%d-%d) ", base_name, sel.start_line, sel.end_line)
+			title_str = string.format(" Ask Pi [%s] │ %s (%d-%d) ", model_tag, base_name, sel.start_line, sel.end_line)
 		else
-			title_str = string.format(" Ask Pi │ %s:%d ", base_name, context and context.cursor and context.cursor[1] or 1)
+			title_str = string.format(" Ask Pi [%s] │ %s:%d ", model_tag, base_name, context and context.cursor and context.cursor[1] or 1)
 		end
 	end
 
@@ -1099,6 +1238,18 @@ local function setup_keymaps()
 			M.rename_session()
 		end, { silent = true, desc = "Rename current Pi session" })
 	end
+
+	if M.config.keys.select_model then
+		vim.keymap.set("n", M.config.keys.select_model, function()
+			M.select_model()
+		end, { silent = true, desc = "Select Pi model" })
+	end
+
+	if M.config.keys.select_thinking then
+		vim.keymap.set("n", M.config.keys.select_thinking, function()
+			M.select_thinking()
+		end, { silent = true, desc = "Select Pi thinking/reasoning level" })
+	end
 end
 
 function M.setup(opts)
@@ -1125,6 +1276,14 @@ function M.setup(opts)
 
 	vim.api.nvim_create_user_command("PiSessionResume", function()
 		M.resume_session()
+	end, {})
+
+	vim.api.nvim_create_user_command("PiModel", function()
+		M.select_model()
+	end, {})
+
+	vim.api.nvim_create_user_command("PiThinking", function()
+		M.select_thinking()
 	end, {})
 
 	setup_keymaps()
