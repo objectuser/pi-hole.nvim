@@ -377,6 +377,16 @@ local function handle_extension_ui_request(evt)
 	end
 end
 
+local function get_model_display()
+	local m = M.state.current_model or vim.env.PI_MODEL or "pi"
+	-- If model has provider/name, shorten to model name for compact display if needed
+	local short_m = m:match("/([^/]+)$") or m
+	if M.state.current_thinking_level and M.state.current_thinking_level ~= "off" then
+		return string.format("%s (%s)", short_m, M.state.current_thinking_level)
+	end
+	return short_m
+end
+
 function M.handle_rpc_event(evt)
 	if not evt or type(evt) ~= "table" then
 		return
@@ -402,7 +412,8 @@ function M.handle_rpc_event(evt)
 	if evt.type == "agent_start" then
 		M.state.is_streaming = true
 		M.state.status_message = "Pi is thinking..."
-		append_text("\n### 🤖 Pi\n")
+		local model_tag = get_model_display()
+		append_text("\n### 🤖 Pi `[" .. model_tag .. "]`\n")
 		return
 	end
 
@@ -626,15 +637,7 @@ function M.send_prompt(prompt_text, selection)
 end
 
 
-local function get_model_display()
-	local m = M.state.current_model or vim.env.PI_MODEL or "pi"
-	-- If model has provider/name, shorten to model name for compact display if needed
-	local short_m = m:match("/([^/]+)$") or m
-	if M.state.current_thinking_level and M.state.current_thinking_level ~= "off" then
-		return string.format("%s (%s)", short_m, M.state.current_thinking_level)
-	end
-	return short_m
-end
+
 
 function M.render_messages_to_transcript(messages)
 	if not M.state.transcript_buf or not vim.api.nvim_buf_is_valid(M.state.transcript_buf) then
@@ -674,7 +677,13 @@ function M.render_messages_to_transcript(messages)
 			end
 			table.insert(lines, "")
 		elseif m.role == "assistant" then
-			table.insert(lines, "### 🤖 Pi")
+			local model_label = m.model or M.state.current_model
+			if model_label then
+				local short_name = model_label:match("/([^/]+)$") or model_label
+				table.insert(lines, "### 🤖 Pi `[" .. short_name .. "]`")
+			else
+				table.insert(lines, "### 🤖 Pi")
+			end
 			if type(m.content) == "string" then
 				for _, line in ipairs(vim.split(m.content, "\n", { plain = true })) do
 					table.insert(lines, line)
