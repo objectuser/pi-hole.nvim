@@ -19,6 +19,11 @@ M.config = {
 		popup_height = 4,
 		prompt_ratio = 0.4,
 	},
+	log = {
+		enabled = true,
+		level = "debug", -- "debug", "info", "warn", "error"
+		file = vim.fn.stdpath("log") .. "/pi-hole.log",
+	},
 }
 
 M.state = {
@@ -42,6 +47,42 @@ M.state = {
 	request_callbacks = {},
 	next_req_id = 1,
 }
+
+
+local function log_write(level, msg, data)
+	if not (M.config.log and M.config.log.enabled) then
+		return
+	end
+
+	local levels_order = { debug = 1, info = 2, warn = 3, error = 4 }
+	local cfg_level = (M.config.log.level or "info"):lower()
+	local min_lvl = levels_order[cfg_level] or 2
+	local cur_lvl = levels_order[level:lower()] or 2
+
+	if cur_lvl < min_lvl then
+		return
+	end
+
+	local ts = os.date("%Y-%m-%d %H:%M:%S")
+	local entry = string.format("[%s] [%s] %s", ts, level:upper(), msg)
+	if data ~= nil then
+		if type(data) == "table" then
+			local ok, encoded = pcall(vim.json.encode, data)
+			entry = entry .. " -> " .. (ok and encoded or vim.inspect(data))
+		else
+			entry = entry .. " -> " .. tostring(data)
+		end
+	end
+
+	local log_file = M.config.log.file or (vim.fn.stdpath("log") .. "/pi-hole.log")
+	pcall(function()
+		local fp = io.open(log_file, "a")
+		if fp then
+			fp:write(entry .. "\n")
+			fp:close()
+		end
+	end)
+end
 
 local function merge_table(base, override)
 	return vim.tbl_deep_extend("force", base, override or {})
@@ -119,6 +160,7 @@ end
 
 local function send_jsonl(payload, callback)
 	if not M.state.job_id then
+		log_write("warn", "Attempted to send RPC command without active job", payload)
 		return false
 	end
 
@@ -129,8 +171,12 @@ local function send_jsonl(payload, callback)
 		M.state.request_callbacks[req_id] = callback
 	end
 
+	log_write("debug", "RPC -> OUT", payload)
 	local json = vim.json.encode(payload)
 	local ok = pcall(vim.fn.chansend, M.state.job_id, json .. "\n")
+	if not ok then
+		log_write("error", "Failed to send command over channel", payload)
+	end
 	return ok
 end
 
@@ -178,6 +224,7 @@ local function ensure_pi_session()
 						if ok then
 							M.handle_rpc_event(decoded)
 						else
+							log_write("error", "RPC JSON Parse Error", record)
 							append_text("[pi.rpc] parse error: " .. record)
 						end
 					end
@@ -188,6 +235,7 @@ local function ensure_pi_session()
 			if data then
 				local text = table.concat(data, "\n")
 				if text ~= "" then
+					log_write("warn", "RPC STDERR", text)
 					append_text("[pi.stderr] " .. text)
 				end
 			end
@@ -390,6 +438,33 @@ end
 
 function M.handle_rpc_event(evt)
 	if not evt or type(evt) ~= "table" then
+		return
+	end
+
+	if evt.type ~= "message_update" then
+		log_write("debug", "RPC <- EVENT: " .. tostring(evt.type), evt)
+	end
+
+	if evt.type == "auto_retry_start" then
+		log_write("warn", "Auto-retry started by Pi", evt)
+		append_text("\n> ⏳ *Pi is retrying after a transient error...*\n")
+		return
+	end
+
+	if evt.type == "compaction_start" then
+		log_write("info", "Context compaction started", evt)
+		append_text("\n> 📦 *Compacting context...*\n")
+		return
+	end
+
+	if evt.type == "compaction_end" then
+		log_write("info", "Context compaction finished", evt)
+		return
+	end
+
+	if evt.type == "extension_error" then
+		log_write("error", "Extension error", evt)
+		append_text("\n> ❌ **Extension Error:** " .. tostring(evt.error or "unknown") .. "\n")
 		return
 	end
 
@@ -1273,6 +1348,16 @@ local function setup_keymaps()
 	end
 end
 
+
+function M.view_log()
+	local log_file = M.config.log.file or (vim.fn.stdpath("log") .. "/pi-hole.log")
+	if vim.fn.filereadable(log_file) == 0 then
+		vim.notify("[Pi] Log file is empty or does not exist yet: " .. log_file, vim.log.levels.INFO)
+		return
+	end
+	vim.cmd("tabnew " .. vim.fn.fnameescape(log_file))
+end
+
 function M.setup(opts)
 	M.config = merge_table(M.config, opts or {})
 	M.config.keys = merge_table(M.config.keys, opts and opts.keys or {})
@@ -1305,6 +1390,10 @@ function M.setup(opts)
 
 	vim.api.nvim_create_user_command("PiThinking", function()
 		M.select_thinking()
+	end, {})
+
+	vim.api.nvim_create_user_command("PiLog", function()
+		M.view_log()
 	end, {})
 
 	setup_keymaps()

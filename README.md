@@ -5,7 +5,7 @@ An interactive Neovim plugin for pairing with [Pi](https://pi.dev) using Pi's he
 ## Features
 
 - **Sidebar Panel (`<leader>aa`)**: Live right-side Markdown transcript (60%) with an integrated prompt input box (40%).
-- **Floating Command Popup (`<leader>ac`)**: Quick floating prompt box with visual selection & line-number context awareness.
+- **Floating Command Popup (`<leader>ac`)**: Quick floating prompt box with visual selection & line-number context awareness that automatically restores window focus after submission.
 - **Real-Time Token Streaming**: LLM output streams live into the Markdown buffer token-by-token with automatic scrolling.
 - **Model & Reasoning Selection (`<leader>am` / `<leader>at`)**: Switch models and thinking levels dynamically inside Neovim with active tags on transcripts and popups.
 - **Interactive Permissions in Transcript**: Pi tool permissions (e.g. `pi-permission-system`) are routed to the transcript buffer without disrupting your active editing buffer.
@@ -13,6 +13,7 @@ An interactive Neovim plugin for pairing with [Pi](https://pi.dev) using Pi's he
   - **Resume Session (`<leader>ar` / `:PiSessionResume`)**: Browse and load previous sessions for your current project with full history reload.
   - **Rename Session (`<leader>as` / `:PiSessionRename`)**: Dynamically rename the active Pi session.
   - **New Session (`<leader>an` / `:PiSessionNew`)**: Reset to a clean session state.
+- **Full Observability & Diagnostics (`:PiLog`)**: Detailed RPC logging to inspect background events, tool executions, auto-retries, and stderr.
 - **Full Markdown Rendering**: Native `filetype=markdown` for syntax-highlighted code blocks, headers, and tool status.
 
 ## Installation
@@ -42,6 +43,11 @@ return {
       prompt_ratio = 0.4, -- 40% prompt, 60% transcript
       popup_height = 4,
     },
+    log = {
+      enabled = true,
+      level = "debug", -- "debug", "info", "warn", "error"
+      file = vim.fn.stdpath("log") .. "/pi-hole.log",
+    },
   },
   config = function(_, opts)
     require("pi-hole").setup(opts)
@@ -60,5 +66,6 @@ return {
 | `<leader>ar` | `:PiSessionResume` | Browse & switch to a previous project session |
 | `<leader>as` | `:PiSessionRename` | Rename the current Pi session |
 | `<leader>an` | `:PiSessionNew` | Start a fresh session |
+| — | `:PiLog` | Open the `pi-hole.log` diagnostic log file in a new tab |
 | `<C-k>` / `<C-j>` | — | Switch between transcript and input in the sidebar |
 | `1` / `2` / `y` / `s` / `n` | — | Respond to permission prompts in the transcript |
