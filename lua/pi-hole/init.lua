@@ -17,6 +17,7 @@ M.config = {
 	ui = {
 		transcript_width = 56,
 		popup_height = 4,
+		prompt_ratio = 0.4,
 	},
 }
 
@@ -1082,11 +1083,15 @@ function M.open_transcript()
 	vim.api.nvim_set_option_value("concealcursor", "nc", { win = M.state.transcript_win })
 	vim.api.nvim_set_option_value("winfixwidth", true, { win = M.state.transcript_win })
 
-	-- Create bottom split for input
+	-- Create bottom split for input (allocated as prompt_ratio of the vertical height)
 	vim.cmd("belowright split")
 	M.state.input_win = vim.api.nvim_get_current_win()
 	vim.api.nvim_win_set_buf(M.state.input_win, M.state.input_buf)
-	local input_height = math.max(2, math.floor(M.config.ui.popup_height or 4))
+
+	local total_lines = vim.o.lines - vim.o.cmdheight - (vim.o.laststatus > 0 and 1 or 0)
+	local ratio = (M.config.ui and M.config.ui.prompt_ratio) or 0.4
+	local input_height = math.max(3, math.floor(total_lines * ratio))
+
 	vim.api.nvim_win_set_height(M.state.input_win, input_height)
 	vim.api.nvim_set_option_value("number", false, { win = M.state.input_win })
 	vim.api.nvim_set_option_value("relativenumber", false, { win = M.state.input_win })

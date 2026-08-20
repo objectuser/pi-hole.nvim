@@ -4,10 +4,10 @@ An interactive Neovim plugin for pairing with [Pi](https://pi.dev) using Pi's he
 
 ## Features
 
-- **Sidebar Panel (`<leader>aa`)**: Live right-side Markdown transcript with an integrated 4-line prompt input box.
+- **Sidebar Panel (`<leader>aa`)**: Live right-side Markdown transcript (60%) with an integrated prompt input box (40%).
 - **Floating Command Popup (`<leader>ac`)**: Quick floating prompt box with visual selection & line-number context awareness.
-- **Real-Time Token Streaming**: LLM output streams live into the Markdown buffer token-by-token.
-- **Model & Reasoning Selection (`<leader>am` / `<leader>at`)**: Switch models and thinking levels dynamically inside Neovim.
+- **Real-Time Token Streaming**: LLM output streams live into the Markdown buffer token-by-token with automatic scrolling.
+- **Model & Reasoning Selection (`<leader>am` / `<leader>at`)**: Switch models and thinking levels dynamically inside Neovim with active tags on transcripts and popups.
 - **Interactive Permissions in Transcript**: Pi tool permissions (e.g. `pi-permission-system`) are routed to the transcript buffer without disrupting your active editing buffer.
 - **Session Management**:
   - **Resume Session (`<leader>ar` / `:PiSessionResume`)**: Browse and load previous sessions for your current project with full history reload.
@@ -39,6 +39,7 @@ return {
     },
     ui = {
       transcript_width = 56,
+      prompt_ratio = 0.4, -- 40% prompt, 60% transcript
       popup_height = 4,
     },
   },
@@ -52,7 +53,7 @@ return {
 
 | Keymap | Command | Description |
 |---|---|---|
-| `<leader>aa` | `:PiOpenTranscript` | Open sidebar transcript & focus prompt input |
+| `<leader>aa` | `:PiOpenTranscript` | Open sidebar panel (60% transcript, 40% prompt input) |
 | `<leader>ac` | `:PiPrompt` | Open floating prompt popup (selection-aware) |
 | `<leader>am` | `:PiModel` | Select / switch active LLM model |
 | `<leader>at` | `:PiThinking` | Set reasoning / thinking level (`off`, `low`, `medium`, `high`, `max`) |
