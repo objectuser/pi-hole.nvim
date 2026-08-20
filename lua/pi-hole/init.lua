@@ -1034,7 +1034,7 @@ local function setup_panel_keymaps()
 	end
 end
 
-function M.open_transcript()
+function M.open_transcript(focus_input)
 	if not M.state.transcript_buf or not vim.api.nvim_buf_is_valid(M.state.transcript_buf) then
 		M.state.transcript_buf = vim.api.nvim_create_buf(false, true)
 		pcall(vim.api.nvim_buf_set_name, M.state.transcript_buf, "[Pi Transcript]")
@@ -1102,18 +1102,24 @@ function M.open_transcript()
 
 	setup_panel_keymaps()
 
-	vim.api.nvim_set_current_win(M.state.input_win)
-	vim.cmd("startinsert")
+	if focus_input ~= false then
+		vim.api.nvim_set_current_win(M.state.input_win)
+		vim.cmd("startinsert")
+	end
 end
 
 local function close_popup()
+	local orig_win = M.state.popup and M.state.popup.orig_win
 	if M.state.popup and M.state.popup.win and vim.api.nvim_win_is_valid(M.state.popup.win) then
 		vim.api.nvim_win_close(M.state.popup.win, true)
 	end
 	M.state.popup = nil
+	if orig_win and vim.api.nvim_win_is_valid(orig_win) then
+		vim.api.nvim_set_current_win(orig_win)
+	end
 end
 
-local function show_prompt_popup()
+local function show_prompt_popup(orig_win)
 	if M.state.popup and M.state.popup.win and vim.api.nvim_win_is_valid(M.state.popup.win) then
 		vim.api.nvim_set_current_win(M.state.popup.win)
 		return
@@ -1174,7 +1180,7 @@ local function show_prompt_popup()
 
 	vim.api.nvim_set_option_value("wrap", true, { win = win })
 
-	M.state.popup = { win = win, buf = buf, escape_count = 0 }
+	M.state.popup = { win = win, buf = buf, escape_count = 0, orig_win = orig_win }
 
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "" })
 	vim.api.nvim_win_set_cursor(win, { 1, 0 })
@@ -1214,10 +1220,11 @@ local function show_prompt_popup()
 end
 
 function M.open_prompt()
+	local orig_win = vim.api.nvim_get_current_win()
 	M.state.context = capture_editor_context()
 	M.state.selection = M.state.context.selection or M.state.selection
-	M.open_transcript()
-	show_prompt_popup()
+	M.open_transcript(false)
+	show_prompt_popup(orig_win)
 end
 
 local function setup_keymaps()
