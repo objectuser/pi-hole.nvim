@@ -725,7 +725,7 @@ function M.render_messages_to_transcript(messages)
 	local lines = {
 		"# Pi Transcript — " .. (M.state.current_session_name or "Session") .. " [" .. model_info .. "]",
 		"",
-		"*Type a prompt below and press `<Enter>`.*",
+		"*Type a prompt below and press `<CR>` in Normal mode (or `<C-s>`).*",
 		"*Use `<C-k>` / `<C-j>` to move between transcript and input.*",
 		"",
 	}
@@ -825,7 +825,7 @@ function M.new_session()
 				vim.api.nvim_buf_set_lines(M.state.transcript_buf, 0, -1, false, {
 					"# Pi Transcript — (New Session)",
 					"",
-					"*Type a prompt below and press `<Enter>`.*",
+					"*Type a prompt below and press `<CR>` in Normal mode (or `<C-s>`).*",
 					"*Use `<C-k>` / `<C-j>` to move between transcript and input.*",
 					"",
 				})
@@ -1084,8 +1084,7 @@ local function setup_panel_keymaps()
 	end
 
 	vim.keymap.set("n", "<CR>", submit_input, { buffer = buf, silent = true, desc = "Submit Pi prompt" })
-	vim.keymap.set("i", "<CR>", submit_input, { buffer = buf, silent = true, desc = "Submit Pi prompt" })
-	vim.keymap.set("i", "<S-CR>", "<CR>", { buffer = buf, silent = true })
+	vim.keymap.set("i", "<C-s>", submit_input, { buffer = buf, silent = true, desc = "Submit Pi prompt" })
 
 	vim.keymap.set("n", "<C-k>", function()
 		if M.state.transcript_win and vim.api.nvim_win_is_valid(M.state.transcript_win) then
@@ -1119,7 +1118,7 @@ function M.open_transcript(focus_input)
 		vim.api.nvim_buf_set_lines(M.state.transcript_buf, 0, -1, false, {
 			"# Pi Transcript — " .. (M.state.current_session_name or "Session") .. " [" .. model_info .. "]",
 			"",
-			"*Type a prompt below and press `<Enter>`.*",
+			"*Type a prompt below and press `<CR>` in Normal mode (or `<C-s>`).*",
 			"*Use `<C-k>` / `<C-j>` to move between transcript and input.*",
 			"",
 		})
@@ -1253,7 +1252,7 @@ local function show_prompt_popup(orig_win)
 		border = "rounded",
 		title = title_str,
 		title_pos = "center",
-		footer = " <Enter> Submit │ <Esc>/q Close ",
+		footer = " <CR>/<C-s> Submit │ <Esc>/q Close ",
 		footer_pos = "right",
 		focusable = true,
 		style = "minimal",
@@ -1289,8 +1288,8 @@ local function show_prompt_popup(orig_win)
 		M.send_prompt(text, M.state.selection)
 	end
 
-	vim.keymap.set("i", "<CR>", submit_popup, { buffer = buf, nowait = true, silent = true, desc = "Submit prompt" })
 	vim.keymap.set("n", "<CR>", submit_popup, { buffer = buf, nowait = true, silent = true, desc = "Submit prompt" })
+	vim.keymap.set("i", "<C-s>", submit_popup, { buffer = buf, nowait = true, silent = true, desc = "Submit prompt" })
 
 	vim.api.nvim_set_current_win(win)
 	vim.cmd("startinsert!")

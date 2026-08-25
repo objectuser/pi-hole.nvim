@@ -68,4 +68,5 @@ return {
 | `<leader>an` | `:PiSessionNew` | Start a fresh session |
 | — | `:PiLog` | Open the `pi-hole.log` diagnostic log file in a new tab |
 | `<C-k>` / `<C-j>` | — | Switch between transcript and input in the sidebar |
+| `<CR>` (Normal) / `<C-s>` | — | Submit prompt in popup or sidebar input |
 | `1` / `2` / `y` / `s` / `n` | — | Respond to permission prompts in the transcript |
