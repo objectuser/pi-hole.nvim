@@ -40,6 +40,7 @@ M.state = {
 	context = nil,
 	status_message = nil,
 	pending_ui_request = nil,
+	prompt_draft = "",
 	current_session_name = "nvim",
 	current_session_file = nil,
 	current_model = nil,
@@ -1185,6 +1186,11 @@ end
 
 local function close_popup()
 	local orig_win = M.state.popup and M.state.popup.orig_win
+	local buf = M.state.popup and M.state.popup.buf
+	if buf and vim.api.nvim_buf_is_valid(buf) then
+		local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+		M.state.prompt_draft = table.concat(lines, "\n")
+	end
 	if M.state.popup and M.state.popup.win and vim.api.nvim_win_is_valid(M.state.popup.win) then
 		vim.api.nvim_win_close(M.state.popup.win, true)
 	end
@@ -1247,7 +1253,7 @@ local function show_prompt_popup(orig_win)
 		border = "rounded",
 		title = title_str,
 		title_pos = "center",
-		footer = " <Enter> Submit │ <Esc> Cancel ",
+		footer = " <Enter> Submit │ <Esc>/q Close ",
 		footer_pos = "right",
 		focusable = true,
 		style = "minimal",
@@ -1255,43 +1261,39 @@ local function show_prompt_popup(orig_win)
 
 	vim.api.nvim_set_option_value("wrap", true, { win = win })
 
-	M.state.popup = { win = win, buf = buf, escape_count = 0, orig_win = orig_win }
+	M.state.popup = { win = win, buf = buf, orig_win = orig_win }
 
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "" })
-	vim.api.nvim_win_set_cursor(win, { 1, 0 })
+	-- Restore draft text if available
+	local initial_lines = { "" }
+	if M.state.prompt_draft and M.state.prompt_draft ~= "" then
+		initial_lines = vim.split(M.state.prompt_draft, "\n", { plain = true })
+	end
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, initial_lines)
 
-	vim.keymap.set("i", "<Esc>", function()
-		if M.state.popup and M.state.popup.escape_count == 0 then
-			M.state.popup.escape_count = 1
-			vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "n", false)
-			return
-		end
+	-- Place cursor at the end of the text
+	local line_count = #initial_lines
+	local last_col = #initial_lines[line_count]
+	vim.api.nvim_win_set_cursor(win, { line_count, last_col })
 
-		close_popup()
-	end, { buffer = buf, nowait = true })
+	-- In Normal mode: q, <Esc>, or <C-c> closes popup and saves draft
+	vim.keymap.set("n", "<Esc>", close_popup, { buffer = buf, nowait = true, silent = true, desc = "Close Pi popup" })
+	vim.keymap.set("n", "q", close_popup, { buffer = buf, nowait = true, silent = true, desc = "Close Pi popup" })
+	vim.keymap.set("n", "<C-c>", close_popup, { buffer = buf, nowait = true, silent = true, desc = "Close Pi popup" })
+	vim.keymap.set("i", "<C-c>", close_popup, { buffer = buf, nowait = true, silent = true, desc = "Close Pi popup" })
 
-	vim.keymap.set("n", "<Esc>", function()
-		if M.state.popup and M.state.popup.escape_count >= 1 then
-			close_popup()
-		end
-	end, { buffer = buf, nowait = true })
-
-	vim.keymap.set("i", "<CR>", function()
+	local function submit_popup()
 		local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
 		local text = table.concat(lines, "\n"):gsub("\n+$", "")
+		M.state.prompt_draft = ""
 		close_popup()
 		M.send_prompt(text, M.state.selection)
-	end, { buffer = buf, nowait = true })
+	end
 
-	vim.keymap.set("n", "<CR>", function()
-		local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-		local text = table.concat(lines, "\n"):gsub("\n+$", "")
-		close_popup()
-		M.send_prompt(text, M.state.selection)
-	end, { buffer = buf, nowait = true })
+	vim.keymap.set("i", "<CR>", submit_popup, { buffer = buf, nowait = true, silent = true, desc = "Submit prompt" })
+	vim.keymap.set("n", "<CR>", submit_popup, { buffer = buf, nowait = true, silent = true, desc = "Submit prompt" })
 
 	vim.api.nvim_set_current_win(win)
-	vim.cmd("startinsert")
+	vim.cmd("startinsert!")
 end
 
 function M.open_prompt()
