@@ -4,7 +4,7 @@ An interactive Neovim plugin for pairing with [Pi](https://pi.dev) using Pi's he
 
 ## Features
 
-- **Sidebar Panel (`<leader>aa`)**: Live right-side Markdown transcript (60%) with an integrated prompt input box (40%).
+- **Sidebar Panel (`<leader>aa`)**: Toggle right-side Markdown transcript (60%) with an integrated prompt input box (40%).
 - **Floating Command Popup (`<leader>ac`)**: Quick floating prompt box with visual selection & line-number context awareness that automatically restores window focus after submission.
 - **Real-Time Token Streaming**: LLM output streams live into the Markdown buffer token-by-token with automatic scrolling.
 - **Model & Reasoning Selection (`<leader>am` / `<leader>at`)**: Switch models and thinking levels dynamically inside Neovim with active tags on transcripts and popups.
@@ -26,7 +26,7 @@ return {
   name = "pi-hole.nvim",
   opts = {
     keys = {
-      open_transcript = "<leader>aa",
+      toggle_transcript = "<leader>aa",
       open_prompt = "<leader>ac",
       new_session = "<leader>an",
       resume_session = "<leader>ar",
@@ -59,7 +59,7 @@ return {
 
 | Keymap | Command | Description |
 |---|---|---|
-| `<leader>aa` | `:PiOpenTranscript` | Open sidebar panel (60% transcript, 40% prompt input) |
+| `<leader>aa` | `:PiToggleTranscript` | Toggle sidebar panel (60% transcript, 40% prompt input) |
 | `<leader>ac` | `:PiPrompt` | Open floating prompt popup (selection-aware) |
 | `<leader>am` | `:PiModel` | Select / switch active LLM model |
 | `<leader>at` | `:PiThinking` | Set reasoning / thinking level (`off`, `low`, `medium`, `high`, `max`) |

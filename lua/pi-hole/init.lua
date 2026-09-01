@@ -2,7 +2,7 @@ local M = {}
 
 M.config = {
 	keys = {
-		open_transcript = "<leader>aa",
+		toggle_transcript = "<leader>aa",
 		open_prompt = "<leader>ac",
 		new_session = "<leader>an",
 		resume_session = "<leader>ar",
@@ -1162,6 +1162,31 @@ local function setup_panel_keymaps()
 	end
 end
 
+function M.close_transcript()
+	if M.state.input_win and vim.api.nvim_win_is_valid(M.state.input_win) then
+		vim.api.nvim_win_close(M.state.input_win, true)
+	end
+	M.state.input_win = nil
+
+	if M.state.transcript_win and vim.api.nvim_win_is_valid(M.state.transcript_win) then
+		vim.api.nvim_win_close(M.state.transcript_win, true)
+	end
+	M.state.transcript_win = nil
+end
+
+function M.toggle_transcript(focus_input)
+	local transcript_open = M.state.transcript_win and vim.api.nvim_win_is_valid(M.state.transcript_win)
+	local input_open = M.state.input_win and vim.api.nvim_win_is_valid(M.state.input_win)
+
+	if transcript_open or input_open then
+		M.close_transcript()
+		return
+	end
+
+	ensure_pi_session()
+	M.open_transcript(focus_input)
+end
+
 function M.open_transcript(focus_input)
 	if not M.state.transcript_buf or not vim.api.nvim_buf_is_valid(M.state.transcript_buf) then
 		M.state.transcript_buf = vim.api.nvim_create_buf(false, true)
@@ -1363,10 +1388,10 @@ function M.open_prompt()
 end
 
 local function setup_keymaps()
-	if M.config.keys.open_transcript then
-		vim.keymap.set("n", M.config.keys.open_transcript, function()
-			M.open_transcript()
-		end, { silent = true, desc = "Open Pi transcript" })
+	if M.config.keys.toggle_transcript then
+		vim.keymap.set("n", M.config.keys.toggle_transcript, function()
+			M.toggle_transcript()
+		end, { silent = true, desc = "Toggle Pi transcript" })
 	end
 
 	if M.config.keys.open_prompt then
@@ -1424,8 +1449,8 @@ function M.setup(opts)
 	M.config.rpc = merge_table(M.config.rpc, opts and opts.rpc or {})
 	M.config.ui = merge_table(M.config.ui, opts and opts.ui or {})
 
-	vim.api.nvim_create_user_command("PiOpenTranscript", function()
-		M.open_transcript()
+	vim.api.nvim_create_user_command("PiToggleTranscript", function()
+		M.toggle_transcript()
 	end, {})
 
 	vim.api.nvim_create_user_command("PiPrompt", function()
