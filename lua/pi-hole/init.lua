@@ -437,6 +437,57 @@ local function get_model_display()
 	return short_m
 end
 
+local function format_tool_badge(tool_name, args)
+	args = args or {}
+	local name = tostring(tool_name or "tool")
+	local summary = nil
+
+	if name == "bash" then
+		local cmd = args.command or ""
+		cmd = cmd:gsub("\n", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+		if #cmd > 55 then
+			cmd = cmd:sub(1, 52) .. "..."
+		end
+		summary = string.format("⚡ `$ %s`", cmd ~= "" and cmd or "bash")
+	elseif name == "read" then
+		local path = args.path or ""
+		local fname = path ~= "" and vim.fn.fnamemodify(path, ":.") or "file"
+		summary = string.format("📖 Read `%s`", fname)
+	elseif name == "edit" then
+		local path = args.path or ""
+		local fname = path ~= "" and vim.fn.fnamemodify(path, ":.") or "file"
+		summary = string.format("✏️ Edit `%s`", fname)
+	elseif name == "write" then
+		local path = args.path or ""
+		local fname = path ~= "" and vim.fn.fnamemodify(path, ":.") or "file"
+		summary = string.format("📝 Write `%s`", fname)
+	elseif name == "web_search" then
+		local q = args.query or (args.queries and args.queries[1]) or ""
+		if #q > 45 then
+			q = q:sub(1, 42) .. "..."
+		end
+		summary = string.format("🔍 Search %s", q ~= "" and ('"' .. q .. '"') or "")
+	elseif name == "fetch_content" then
+		local url = args.url or (args.urls and args.urls[1]) or ""
+		if #url > 45 then
+			url = url:sub(1, 42) .. "..."
+		end
+		summary = string.format("🌐 Fetch `%s`", url ~= "" and url or "url")
+	elseif name == "source_check" then
+		local claim = args.claim or ""
+		if #claim > 45 then
+			claim = claim:sub(1, 42) .. "..."
+		end
+		summary = string.format("🔎 Check: %s", claim ~= "" and ('"' .. claim .. '"') or "")
+	elseif name == "get_search_content" then
+		summary = "📄 Get search content"
+	else
+		summary = string.format("🔧 `%s`", name)
+	end
+
+	return string.format("*%s*", summary)
+end
+
 function M.handle_rpc_event(evt)
 	if not evt or type(evt) ~= "table" then
 		return
@@ -509,8 +560,9 @@ function M.handle_rpc_event(evt)
 	end
 
 	if evt.type == "tool_execution_start" then
-		M.state.status_message = "Pi is running a tool..."
-		append_text("\n*Running tool: `" .. tostring(evt.toolName or "tool") .. "`...*\n")
+		M.state.status_message = "Pi is running " .. tostring(evt.toolName or "tool") .. "..."
+		local badge = format_tool_badge(evt.toolName, evt.args)
+		append_text("\n" .. badge .. "\n")
 		return
 	end
 
@@ -772,7 +824,8 @@ function M.render_messages_to_transcript(messages)
 							table.insert(lines, line)
 						end
 					elseif block.type == "toolCall" then
-						table.insert(lines, "*Tool call: `" .. tostring(block.name or "tool") .. "`*")
+						local badge = format_tool_badge(block.name, block.arguments or block.args)
+						table.insert(lines, badge)
 					end
 				end
 			end
@@ -1166,6 +1219,10 @@ function M.open_transcript(focus_input)
 	local total_lines = vim.o.lines - vim.o.cmdheight - (vim.o.laststatus > 0 and 1 or 0)
 	local ratio = (M.config.ui and M.config.ui.prompt_ratio) or 0.4
 	local input_height = math.max(3, math.floor(total_lines * ratio))
+	local transcript_height = vim.api.nvim_win_get_height(M.state.transcript_win)
+	if transcript_height > 0 then
+		input_height = math.min(input_height, math.max(3, transcript_height - 3))
+	end
 
 	vim.api.nvim_win_set_height(M.state.input_win, input_height)
 	vim.api.nvim_set_option_value("number", false, { win = M.state.input_win })
@@ -1174,6 +1231,8 @@ function M.open_transcript(focus_input)
 	vim.api.nvim_set_option_value("wrap", true, { win = M.state.input_win })
 	vim.api.nvim_set_option_value("winfixheight", true, { win = M.state.input_win })
 	vim.api.nvim_set_option_value("winfixwidth", true, { win = M.state.input_win })
+	vim.api.nvim_set_option_value("scrolloff", 0, { win = M.state.input_win })
+	vim.cmd("wincmd =")
 
 	setup_panel_keymaps()
 
@@ -1183,10 +1242,10 @@ function M.open_transcript(focus_input)
 	end
 end
 
-local function close_popup()
+local function close_popup(save_draft)
 	local orig_win = M.state.popup and M.state.popup.orig_win
 	local buf = M.state.popup and M.state.popup.buf
-	if buf and vim.api.nvim_buf_is_valid(buf) then
+	if save_draft ~= false and buf and vim.api.nvim_buf_is_valid(buf) then
 		local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
 		M.state.prompt_draft = table.concat(lines, "\n")
 	end
@@ -1284,7 +1343,7 @@ local function show_prompt_popup(orig_win)
 		local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
 		local text = table.concat(lines, "\n"):gsub("\n+$", "")
 		M.state.prompt_draft = ""
-		close_popup()
+		close_popup(false)
 		M.send_prompt(text, M.state.selection)
 	end
 
