@@ -1,0 +1,38 @@
+# OS / Editor metadata
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.netrwhist
+
+# Neovim / Vim runtime & session files
+*.un~
+.vim/
+Session.vim
+
+# Language Server / Tooling caches
+.luarc.json.bak
+.luacov
+luacov.*.out
+.stylua.toml.bak
+
+# Dependencies downloaded during tests (plenary, mini.nvim, tree-sitter parsers, etc.)
+.tests/
+.deps/
+deps/
+vendor/
+
+# Package managers & Luarocks (if building rockspecs)
+lua_modules/
+*.rock
+*.rockspec.bak
+
+# Documentation generation artifacts (panvimdoc, lemmy-help, etc.)
+doc/tags
+tags
+tags-*
+
+# Temporary files & logs
+*.log
+tmp/
