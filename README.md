@@ -22,8 +22,7 @@ Using [lazy.nvim](https://github.com/folke/lazy.nvim):
 
 ```lua
 return {
-  dir = "/Users/Kevin/Projects/pi-hole.nvim",
-  name = "pi-hole.nvim",
+  "objectuser/pi-hole.nvim",
   opts = {
     keys = {
       toggle_transcript = "<leader>aa",
