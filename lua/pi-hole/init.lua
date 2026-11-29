@@ -1,30 +1,11 @@
 local M = {}
 
-M.config = {
-  keys = {
-    toggle_transcript = "<leader>aa",
-    open_prompt = "<leader>ac",
-    new_session = "<leader>an",
-    resume_session = "<leader>ar",
-    rename_session = "<leader>as",
-    select_model = "<leader>am",
-    select_thinking = "<leader>at",
-  },
-  rpc = {
-    cmd = { "pi", "--mode", "rpc", "--approve" },
-    session_name = "nvim",
-  },
-  ui = {
-    transcript_width = 56,
-    popup_height = 4,
-    prompt_ratio = 0.4,
-  },
-  log = {
-    enabled = true,
-    level = "debug", -- "debug", "info", "warn", "error"
-    file = vim.fn.stdpath("log") .. "/pi-hole.log",
-  },
-}
+local config = require("pi-hole.config")
+local log = require("pi-hole.log")
+
+local log_write = log.write
+
+M.config = config.values
 
 M.state = {
   job_id = nil,
@@ -48,45 +29,6 @@ M.state = {
   request_callbacks = {},
   next_req_id = 1,
 }
-
-local function log_write(level, msg, data)
-  if not (M.config.log and M.config.log.enabled) then
-    return
-  end
-
-  local levels_order = { debug = 1, info = 2, warn = 3, error = 4 }
-  local cfg_level = (M.config.log.level or "info"):lower()
-  local min_lvl = levels_order[cfg_level] or 2
-  local cur_lvl = levels_order[level:lower()] or 2
-
-  if cur_lvl < min_lvl then
-    return
-  end
-
-  local ts = os.date("%Y-%m-%d %H:%M:%S")
-  local entry = string.format("[%s] [%s] %s", ts, level:upper(), msg)
-  if data ~= nil then
-    if type(data) == "table" then
-      local ok, encoded = pcall(vim.json.encode, data)
-      entry = entry .. " -> " .. (ok and encoded or vim.inspect(data))
-    else
-      entry = entry .. " -> " .. tostring(data)
-    end
-  end
-
-  local log_file = M.config.log.file or (vim.fn.stdpath("log") .. "/pi-hole.log")
-  pcall(function()
-    local fp = io.open(log_file, "a")
-    if fp then
-      fp:write(entry .. "\n")
-      fp:close()
-    end
-  end)
-end
-
-local function merge_table(base, override)
-  return vim.tbl_deep_extend("force", base, override or {})
-end
 
 local function set_buffer_options(buf)
   vim.api.nvim_set_option_value("bufhidden", "hide", { buf = buf })
@@ -1430,20 +1372,10 @@ local function setup_keymaps()
   end
 end
 
-function M.view_log()
-  local log_file = M.config.log.file or (vim.fn.stdpath("log") .. "/pi-hole.log")
-  if vim.fn.filereadable(log_file) == 0 then
-    vim.notify("[Pi] Log file is empty or does not exist yet: " .. log_file, vim.log.levels.INFO)
-    return
-  end
-  vim.cmd("tabnew " .. vim.fn.fnameescape(log_file))
-end
+M.view_log = log.view
 
 function M.setup(opts)
-  M.config = merge_table(M.config, opts or {})
-  M.config.keys = merge_table(M.config.keys, opts and opts.keys or {})
-  M.config.rpc = merge_table(M.config.rpc, opts and opts.rpc or {})
-  M.config.ui = merge_table(M.config.ui, opts and opts.ui or {})
+  M.config = config.setup(opts)
 
   vim.api.nvim_create_user_command("PiToggleTranscript", function()
     M.toggle_transcript()
@@ -1474,7 +1406,7 @@ function M.setup(opts)
   end, {})
 
   vim.api.nvim_create_user_command("PiLog", function()
-    M.view_log()
+    log.view()
   end, {})
 
   setup_keymaps()
