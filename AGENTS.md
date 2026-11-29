@@ -10,11 +10,21 @@
   ```bash
   nvim --headless -u NONE --cmd "set rtp+=." -c "lua require('pi-hole')" -c "q"
   ```
+- **Tests** (dependency-free runner; see `tests/`):
+  ```bash
+  make test                          # all specs
+  make test SPEC=tests/flow_spec.lua # one spec file
+  ```
+  Specs drive the real plugin against `tests/fake_pi.lua`, a stand-in for
+  `pi --mode rpc` that runs under `nvim -l`. Add a fake option there to
+  simulate new protocol behaviour (failures, silence, crashes) rather than
+  mocking inside the plugin.
 - **Code Formatting (Stylua, if installed)**:
   ```bash
-  stylua --check lua/ plugin/
-  stylua lua/ plugin/
+  stylua --check lua/ plugin/ tests/
+  stylua lua/ plugin/ tests/
   ```
+- **All checks**: `make check` (format check and load check).
 
 ---
 
@@ -98,3 +108,4 @@ problem that this commit is solving and why this approach was chosen.
 ## Safety Rules
 - Never attempt to run anything destructive outside the project workspace.
 - Never force push or push to remote repositories without explicit instruction.
+

@@ -15,7 +15,7 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           version: latest
-          args: --check lua/ plugin/
+          args: --check lua/ plugin/ tests/
 
   load:
     name: Load check (Neovim ${{ matrix.neovim }})
@@ -31,3 +31,19 @@ jobs:
           version: ${{ matrix.neovim }}
       - name: Headless load check
         run: nvim --headless -u NONE --cmd "set rtp+=." -c "lua require('pi-hole')" -c "q"
+
+  test:
+    name: Tests (Neovim ${{ matrix.neovim }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        neovim: [stable, nightly]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: ${{ matrix.neovim }}
+      - name: Run specs
+        run: make test
+
