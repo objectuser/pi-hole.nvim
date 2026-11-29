@@ -16,6 +16,11 @@ An interactive Neovim plugin for pairing with [Pi](https://pi.dev) using Pi's he
 - **Full Observability & Diagnostics (`:PiLog`)**: Detailed RPC logging to inspect background events, tool executions, auto-retries, and stderr.
 - **Full Markdown Rendering**: Native `filetype=markdown` for syntax-highlighted code blocks, headers, and tool status.
 
+## Requirements
+
+- Neovim >= 0.11
+- [Pi](https://pi.dev) >= 1.7 (`pi` must be on your `PATH`)
+
 ## Installation
 
 Using [lazy.nvim](https://github.com/folke/lazy.nvim):
