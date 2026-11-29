@@ -51,7 +51,13 @@ function M.send(prompt_text, selection)
 
   state.selection = nil
   state.context = nil
-  rpc.send(payload)
+  rpc.send(payload, function(res)
+    -- A rejected prompt is already reported in the transcript; a queued one
+    -- would otherwise look like it was ignored.
+    if res.success and res.data and res.data.disposition == "queued" then
+      transcript.append("\n> ⏳ *Queued — Pi will pick this up when the current run finishes.*\n")
+    end
+  end)
 end
 
 return M

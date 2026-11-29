@@ -14,6 +14,7 @@ An interactive Neovim plugin for pairing with [Pi](https://pi.dev) using Pi's he
   - **Rename Session (`<leader>as` / `:PiSessionRename`)**: Dynamically rename the active Pi session.
   - **New Session (`<leader>an` / `:PiSessionNew`)**: Reset to a clean session state.
 - **Full Observability & Diagnostics (`:PiLog`)**: Detailed RPC logging to inspect background events, tool executions, auto-retries, and stderr.
+- **Resilient to Failures**: Commands Pi rejects or never answers are reported instead of silently ignored.
 - **Full Markdown Rendering**: Native `filetype=markdown` for syntax-highlighted code blocks, headers, and tool status.
 
 ## Requirements
@@ -41,6 +42,7 @@ return {
     rpc = {
       cmd = { "pi", "--mode", "rpc", "--approve" },
       session_name = "nvim",
+      request_timeout = 30000, -- ms to wait for Pi to answer a command; 0 waits forever
     },
     ui = {
       transcript_width = 56,

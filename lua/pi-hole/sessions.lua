@@ -36,6 +36,24 @@ local function get_sessions_dir()
   return home .. "/.pi/agent/sessions/" .. slug
 end
 
+--- Check Pi's answer to a command that replaces or edits the session, and
+--- tell the user when it did not go through.
+---@param res table|nil the response
+---@param failure string what failed, e.g. "Failed to rename the session"
+---@param cancelled string|nil what to say when an extension vetoed the change
+---@return boolean ok
+local function succeeded(res, failure, cancelled)
+  if not res or not res.success then
+    vim.notify("[Pi] " .. failure .. ": " .. ((res and res.error) or "unknown error"), vim.log.levels.ERROR)
+    return false
+  end
+  if cancelled and res.data and res.data.cancelled then
+    vim.notify("[Pi] " .. cancelled, vim.log.levels.WARN)
+    return false
+  end
+  return true
+end
+
 --- Re-read Pi's state and message history and redraw the transcript.
 function M.reload()
   rpc.send({ type = "get_state" }, function(res)
@@ -68,6 +86,9 @@ function M.new()
   rpc.ensure_session()
   rpc.send({ type = "new_session" }, function(res)
     vim.schedule(function()
+      if not succeeded(res, "Failed to start a new session", "A new session was cancelled by an extension") then
+        return
+      end
       state.current_session_name = "new session"
       if state.transcript_buf and vim.api.nvim_buf_is_valid(state.transcript_buf) then
         vim.api.nvim_set_option_value("modifiable", true, { buf = state.transcript_buf })
@@ -89,6 +110,9 @@ function M.rename()
       name = vim.trim(name)
       rpc.send({ type = "set_session_name", name = name }, function(res)
         vim.schedule(function()
+          if not succeeded(res, "Failed to rename the session") then
+            return
+          end
           state.current_session_name = name
           vim.notify("[Pi] Session renamed to: " .. name, vim.log.levels.INFO)
           M.reload()
@@ -187,6 +211,9 @@ function M.resume()
         sessionPath = target.path,
       }, function(res)
         vim.schedule(function()
+          if not succeeded(res, "Failed to switch session", "Switching session was cancelled by an extension") then
+            return
+          end
           if target.name then
             state.current_session_name = target.name
           end

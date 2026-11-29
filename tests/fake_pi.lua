@@ -16,6 +16,8 @@
 --   --stderr=TEXT        write TEXT to stderr at startup
 --   --unicode            include U+2028 and multibyte text in replies
 --   --silent=CMD         never answer the command CMD
+--   --fail=CMD           answer the command CMD with an error
+--   --cancel=CMD         answer CMD with `cancelled = true` (new_session, switch_session)
 --   --exit-on=CMD        exit with status 3 when CMD arrives, unanswered
 --   --big=KB             make get_messages return one reply of about KB kilobytes
 --   --session-file=PATH  session file reported by get_state
@@ -142,9 +144,16 @@ function handlers.set_session_name(cmd)
   respond(cmd)
 end
 
+function handlers.new_session(cmd)
+  respond(cmd, { cancelled = opts.cancel == "new_session" })
+end
+
 function handlers.switch_session(cmd)
-  session_file = cmd.sessionPath
-  respond(cmd)
+  local cancelled = opts.cancel == "switch_session"
+  if not cancelled then
+    session_file = cmd.sessionPath
+  end
+  respond(cmd, { cancelled = cancelled })
 end
 
 function handlers.prompt(cmd)
@@ -204,6 +213,8 @@ for line in io.stdin:lines() do
       os.exit(3)
     elseif opts.silent == rec.type then
       -- never answer
+    elseif opts.fail == rec.type then
+      respond(rec, nil, "fake failure of " .. rec.type)
     elseif handlers[rec.type] then
       handlers[rec.type](rec)
     else

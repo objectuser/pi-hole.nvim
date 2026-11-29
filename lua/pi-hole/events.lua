@@ -43,11 +43,6 @@ function M.handle(evt)
   end
 
   if evt.type == "response" then
-    if evt.id and state.request_callbacks[evt.id] then
-      local cb = state.request_callbacks[evt.id]
-      state.request_callbacks[evt.id] = nil
-      cb(evt)
-    end
     if evt.success == false then
       transcript.append("\n> ❌ **Request Failed:** " .. tostring(evt.error or "unknown error") .. "\n")
     end

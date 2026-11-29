@@ -166,18 +166,7 @@ describe("sessions and models", function()
   end)
 
   it("resumes a saved session of the project", function()
-    local dir = vim.fn.tempname()
-    vim.fn.mkdir(dir, "p")
-    vim.cmd("cd " .. vim.fn.fnameescape(dir))
-    local slug = "--" .. vim.fn.getcwd():gsub("^/", ""):gsub("/", "-") .. "--"
-    local sessions = vim.fn.tempname()
-    vim.fn.mkdir(sessions .. "/" .. slug, "p")
-    local file = sessions .. "/" .. slug .. "/2025-01-01.jsonl"
-    vim.fn.writefile({
-      vim.json.encode({ type = "session_info", name = "older" }),
-      vim.json.encode({ type = "message", message = { role = "user", content = "Context:\nUser request:\nfirst" } }),
-    }, file)
-    pi.config.rpc.session_dir = sessions
+    h.saved_session(pi, "older")
 
     local listed = pi.list_sessions()
     h.eq(1, #listed)

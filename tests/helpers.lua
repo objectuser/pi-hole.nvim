@@ -135,6 +135,24 @@ function M.fake_log(log_path, prefix)
   end, lines)
 end
 
+--- Create a saved session for the current project and point the plugin at it.
+--- Changes into a fresh directory, so the project slug is unique to the test.
+---@param pi table the plugin module
+---@param name string the session's name
+function M.saved_session(pi, name)
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, "p")
+  vim.cmd("cd " .. vim.fn.fnameescape(dir))
+  local slug = "--" .. vim.fn.getcwd():gsub("^/", ""):gsub("/", "-") .. "--"
+  local sessions = vim.fn.tempname()
+  vim.fn.mkdir(sessions .. "/" .. slug, "p")
+  vim.fn.writefile({
+    vim.json.encode({ type = "session_info", name = name }),
+    vim.json.encode({ type = "message", message = { role = "user", content = "Context:\nUser request:\nfirst" } }),
+  }, sessions .. "/" .. slug .. "/2025-01-01.jsonl")
+  pi.config.rpc.session_dir = sessions
+end
+
 --- Commands the fake Pi has received, decoded, optionally only of one `type`.
 ---@param log_path string
 ---@param cmd_type string|nil

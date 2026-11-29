@@ -22,8 +22,6 @@ local M = {
   current_session_file = nil,
   current_model = nil,
   current_thinking_level = nil,
-  request_callbacks = {},
-  next_req_id = 1,
 }
 
 return M
