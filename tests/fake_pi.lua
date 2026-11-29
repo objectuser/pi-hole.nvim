@@ -17,6 +17,7 @@
 --   --unicode            include U+2028 and multibyte text in replies
 --   --silent=CMD         never answer the command CMD
 --   --exit-on=CMD        exit with status 3 when CMD arrives, unanswered
+--   --big=KB             make get_messages return one reply of about KB kilobytes
 --   --session-file=PATH  session file reported by get_state
 
 local opts = {}
@@ -102,8 +103,9 @@ function handlers.get_state(cmd)
 end
 
 function handlers.get_messages(cmd)
+  local big = tonumber(opts.big)
   respond(cmd, {
-    messages = {
+    messages = big and { { role = "assistant", content = string.rep("0123456789abcdef\n", big * 64) } } or {
       { role = "user", content = "Context:\nfile: x\nUser request:\nold question" },
       {
         role = "assistant",

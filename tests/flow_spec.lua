@@ -24,8 +24,7 @@ describe("prompt flow", function()
     end)
 
     it("sends the user request together with editor context", function()
-      pi.send_prompt("what is up")
-      h.wait_settled(pi)
+      h.send_and_settle(pi, "what is up")
 
       local prompts = h.received(log_path, "prompt")
       h.eq(1, #prompts)
@@ -216,7 +215,7 @@ describe("prompt popup", function()
     vim.api.nvim_buf_set_lines(pi.state.popup.buf, 0, -1, false, { "explain this" })
     vim.cmd("stopinsert")
     h.press(pi.state.popup.buf, "<CR>")
-    h.wait_settled(pi)
+    h.wait_received(log_path, "prompt")
 
     local prompts = h.received(log_path, "prompt")
     h.eq(1, #prompts)

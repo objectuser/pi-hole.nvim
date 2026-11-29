@@ -172,6 +172,34 @@ function M.wait_settled(pi)
   end, "agent to settle")
 end
 
+local function count(text, needle)
+  local n, init = 0, 1
+  while true do
+    local i, j = text:find(needle, init, true)
+    if not i then
+      return n
+    end
+    n, init = n + 1, j + 1
+  end
+end
+
+--- Send a prompt and wait for Pi to answer it completely.
+--- Waiting for the settled state alone would race the first event.
+function M.send_and_settle(pi, text)
+  local before = count(M.transcript(pi), "### 🤖")
+  pi.send_prompt(text)
+  M.wait(function()
+    return count(M.transcript(pi), "### 🤖") > before and not pi.state.is_streaming
+  end, "a complete reply")
+end
+
+--- Wait until the fake Pi has received a command of the given type.
+function M.wait_received(log_path, cmd_type)
+  M.wait(function()
+    return #M.received(log_path, cmd_type) > 0
+  end, "Pi to receive " .. cmd_type)
+end
+
 --- Wait until the plugin has learned the model from the freshly started Pi.
 function M.wait_ready(pi)
   M.wait(function()
