@@ -2,33 +2,15 @@ local M = {}
 
 local config = require("pi-hole.config")
 local log = require("pi-hole.log")
+local rpc = require("pi-hole.rpc")
+local state = require("pi-hole.state")
 
 local log_write = log.write
+local send_jsonl = rpc.send
+local ensure_pi_session = rpc.ensure_session
 
 M.config = config.values
-
-M.state = {
-  job_id = nil,
-  transcript_buf = nil,
-  transcript_win = nil,
-  input_buf = nil,
-  input_win = nil,
-  pending = "",
-  popup = nil,
-  message_buffer = "",
-  selection = nil,
-  is_streaming = false,
-  context = nil,
-  status_message = nil,
-  pending_ui_request = nil,
-  prompt_draft = "",
-  current_session_name = "nvim",
-  current_session_file = nil,
-  current_model = nil,
-  current_thinking_level = nil,
-  request_callbacks = {},
-  next_req_id = 1,
-}
+M.state = state
 
 local function set_buffer_options(buf)
   vim.api.nvim_set_option_value("bufhidden", "hide", { buf = buf })
@@ -74,6 +56,13 @@ local function append_text(text)
   end)
 end
 
+rpc.set_handlers({
+  on_event = function(evt)
+    M.handle_rpc_event(evt)
+  end,
+  on_notice = append_text,
+})
+
 local function get_sessions_dir()
   local cwd = vim.fn.getcwd()
   local slug = "--" .. cwd:gsub("^/", ""):gsub("/", "-") .. "--"
@@ -98,117 +87,6 @@ local function get_sessions_dir()
   -- Priority 4: Default ~/.pi/agent/sessions/
   local home = vim.fn.expand("~")
   return home .. "/.pi/agent/sessions/" .. slug
-end
-
-local function send_jsonl(payload, callback)
-  if not M.state.job_id then
-    log_write("warn", "Attempted to send RPC command without active job", payload)
-    return false
-  end
-
-  if callback then
-    local req_id = "req-" .. tostring(M.state.next_req_id)
-    M.state.next_req_id = M.state.next_req_id + 1
-    payload.id = req_id
-    M.state.request_callbacks[req_id] = callback
-  end
-
-  log_write("debug", "RPC -> OUT", payload)
-  local json = vim.json.encode(payload)
-  local ok = pcall(vim.fn.chansend, M.state.job_id, json .. "\n")
-  if not ok then
-    log_write("error", "Failed to send command over channel", payload)
-  end
-  return ok
-end
-
-local function ensure_pi_session()
-  if M.state.job_id and vim.fn.jobwait({ M.state.job_id }, 0)[1] == -1 then
-    return true
-  end
-
-  local cmd = vim.deepcopy(M.config.rpc.cmd)
-  if M.config.rpc.session_name and M.config.rpc.session_name ~= "" then
-    local has_name = false
-    for _, arg in ipairs(cmd) do
-      if arg == "--name" or arg == "-n" then
-        has_name = true
-        break
-      end
-    end
-    if not has_name then
-      table.insert(cmd, "--name")
-      table.insert(cmd, M.config.rpc.session_name)
-    end
-  end
-
-  local job_id = vim.fn.jobstart(cmd, {
-    cwd = vim.fn.getcwd(),
-    stdout_buffered = false,
-    stderr_buffered = false,
-    stdin = "pipe",
-    on_stdout = function(_, data, _)
-      if data and #data > 0 then
-        local chunk = table.concat(data, "\n")
-        M.state.pending = (M.state.pending or "") .. chunk
-
-        while true do
-          local idx = M.state.pending:find("\n")
-          if idx == nil then
-            break
-          end
-
-          local record = M.state.pending:sub(1, idx - 1)
-          M.state.pending = M.state.pending:sub(idx + 1)
-
-          if record ~= "" then
-            local ok, decoded = pcall(vim.json.decode, record)
-            if ok then
-              M.handle_rpc_event(decoded)
-            else
-              log_write("error", "RPC JSON Parse Error", record)
-              append_text("[pi.rpc] parse error: " .. record)
-            end
-          end
-        end
-      end
-    end,
-    on_stderr = function(_, data, _)
-      if data then
-        local text = table.concat(data, "\n")
-        if text ~= "" then
-          log_write("warn", "RPC STDERR", text)
-          append_text("[pi.stderr] " .. text)
-        end
-      end
-    end,
-    on_exit = function(_, code, _)
-      append_text("[pi] RPC process exited with code " .. tostring(code))
-      M.state.job_id = nil
-    end,
-  })
-
-  if job_id <= 0 then
-    vim.notify("Failed to start Pi RPC process", vim.log.levels.ERROR)
-    return false
-  end
-
-  M.state.job_id = job_id
-  -- Query initial model/session state from Pi
-  send_jsonl({ type = "get_state" }, function(res)
-    if res and res.data then
-      if res.data.model and res.data.model.id then
-        M.state.current_model = res.data.model.id
-      end
-      if res.data.thinkingLevel then
-        M.state.current_thinking_level = res.data.thinkingLevel
-      end
-      if res.data.sessionName then
-        M.state.current_session_name = res.data.sessionName
-      end
-    end
-  end)
-  return true
 end
 
 local function resolve_pending_ui_request(response)
