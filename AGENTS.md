@@ -22,9 +22,17 @@
 
 ### Lua & Neovim Plugin Conventions
 - **Module Structure**:
-  - Keep entry points in `lua/pi-hole/init.lua` (or submodules under `lua/pi-hole/` as codebase grows).
-  - Expose plugin commands and loader hooks in `plugin/pi-hole.lua`.
-  - Maintain public API functions under module table `M` and private helpers as local functions (`local function foo()`).
+  - `lua/pi-hole/init.lua` is the thin public entry point (`setup()` and the public API). Implementation lives in submodules.
+  - Expose plugin loader hooks in `plugin/pi-hole.lua`.
+  - Maintain public API functions under each module's table `M` and private helpers as local functions (`local function foo()`).
+  - Modules under `lua/pi-hole/`:
+    - `config` (defaults and `config.values`), `state` (shared mutable table, never replaced), `log`.
+    - `rpc` (process lifecycle and JSONL transport; knows nothing about the UI, so incoming records and diagnostics reach it through `set_handlers`), `events` (dispatch of Pi records).
+    - `context` (editor context and prompt text), `prompt` (sending a prompt), `format` (model label and tool badges).
+    - `sessions`, `models`, `commands`, `keymaps`.
+    - `ui/transcript`, `ui/panel`, `ui/popup`, `ui/permissions`.
+  - Read configuration through `config.values` at call time rather than caching it, since `setup()` replaces it.
+  - Avoid load-time `require` cycles: lower layers (`rpc`, `state`, `config`, `log`) must not require the UI.
 - **Neovim API Usage**:
   - Prefer `vim.api.nvim_*` functions over legacy Vimscript wrappers (`vim.cmd`) where appropriate.
   - Use `vim.schedule()` whenever interacting with Neovim buffers/windows from asynchronous callbacks (`jobstart` `on_stdout`, `on_stderr`, or timer callbacks).
