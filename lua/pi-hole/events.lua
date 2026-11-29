@@ -126,4 +126,13 @@ function M.handle(evt)
   end
 end
 
+--- Reset what only makes sense while Pi is running: the active run and any
+--- request waiting for an answer.
+function M.handle_exit()
+  state.is_streaming = false
+  state.status_message = nil
+  state.message_buffer = ""
+  permissions.discard()
+end
+
 return M

@@ -6,6 +6,29 @@ local transcript = require("pi-hole.ui.transcript")
 
 local M = {}
 
+--- Remove the answer keys that a pending request installed.
+local function clear_keymaps()
+  local bufs = { state.transcript_buf, state.input_buf }
+  for _, b in ipairs(bufs) do
+    if b and vim.api.nvim_buf_is_valid(b) then
+      for _, key in ipairs({ "1", "2", "3", "4", "5", "y", "s", "n" }) do
+        pcall(vim.keymap.del, "n", key, { buffer = b })
+      end
+    end
+  end
+end
+
+--- Forget the pending request without answering it, because Pi can no
+--- longer receive an answer (it exited).
+function M.discard()
+  if not state.pending_ui_request then
+    return
+  end
+  state.pending_ui_request = nil
+  clear_keymaps()
+  transcript.append("\n> ⚠️ *Request cancelled: Pi exited.*\n")
+end
+
 --- Answer the pending request and show the decision in the transcript.
 ---@param response table `{ value = ... }`, `{ confirmed = ... }` or `{ cancelled = true }`
 function M.resolve(response)
@@ -16,19 +39,7 @@ function M.resolve(response)
 
   state.pending_ui_request = nil
 
-  local bufs = { state.transcript_buf, state.input_buf }
-  for _, b in ipairs(bufs) do
-    if b and vim.api.nvim_buf_is_valid(b) then
-      pcall(vim.keymap.del, "n", "1", { buffer = b })
-      pcall(vim.keymap.del, "n", "2", { buffer = b })
-      pcall(vim.keymap.del, "n", "3", { buffer = b })
-      pcall(vim.keymap.del, "n", "4", { buffer = b })
-      pcall(vim.keymap.del, "n", "5", { buffer = b })
-      pcall(vim.keymap.del, "n", "y", { buffer = b })
-      pcall(vim.keymap.del, "n", "s", { buffer = b })
-      pcall(vim.keymap.del, "n", "n", { buffer = b })
-    end
-  end
+  clear_keymaps()
 
   if response.cancelled then
     transcript.append("\n> *Decision:* `Cancelled`\n")

@@ -9,7 +9,13 @@
 --   --log=PATH           append the startup arguments and every received
 --                        line to PATH (and "eof" when stdin closes)
 --   --prompt=MODE        how to treat `prompt`: plain (default), permission,
---                        fail, queued, handled or hang
+--                        confirm, input, fail, queued, handled, hang, crash
+--                        (die mid-reply, leaving a half-written record) or
+--                        crash-permission (die with a permission request
+--                        pending)
+--   --crash-once=PATH    make the crash modes crash only the first time: the
+--                        process creates PATH when it crashes, and behaves
+--                        like `plain` when PATH already exists
 --   --split=N            write output in pieces of N bytes
 --   --crlf               end records with CRLF instead of LF
 --   --noise              write a line that is not JSON to stdout at startup
@@ -145,6 +151,10 @@ function handlers.set_session_name(cmd)
 end
 
 function handlers.new_session(cmd)
+  if opts.cancel ~= "new_session" then
+    session_name = nil
+    session_file = (opts["session-file"] or "/tmp/fake-session.jsonl") .. ".new"
+  end
   respond(cmd, { cancelled = opts.cancel == "new_session" })
 end
 
@@ -158,6 +168,32 @@ end
 
 function handlers.prompt(cmd)
   local mode = opts.prompt or "plain"
+  if vim.startswith(mode, "crash") then
+    local marker = opts["crash-once"]
+    if marker and vim.uv.fs_stat(marker) then
+      mode = "plain"
+    else
+      if marker then
+        io.open(marker, "w"):close()
+      end
+      respond(cmd, { disposition = "started" })
+      emit({ type = "agent_start" })
+      text_delta("Hel")
+      if mode == "crash-permission" then
+        emit({
+          type = "extension_ui_request",
+          id = "ui-1",
+          method = "select",
+          title = "Allow?",
+          options = { "Yes", "No" },
+        })
+      end
+      -- die in the middle of writing a record
+      write('{"type":"message_update","assistantMessageEvent":{"ty')
+      os.exit(3)
+    end
+  end
+
   if mode == "hang" then
     return
   elseif mode == "fail" then

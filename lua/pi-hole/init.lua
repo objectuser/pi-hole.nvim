@@ -23,6 +23,7 @@ M.state = state
 
 rpc.set_handlers({
   on_event = events.handle,
+  on_exit = events.handle_exit,
   on_notice = transcript.append,
 })
 

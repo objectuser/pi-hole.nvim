@@ -12,10 +12,11 @@ local function noop() end
 M.handlers = {
   on_event = noop, -- fun(evt: table) a decoded JSONL record from Pi
   on_notice = noop, -- fun(text: string) diagnostics to show to the user
+  on_exit = noop, -- fun(code: integer) the process exited; reset anything tied to it
 }
 
 --- Register the handlers for incoming records and diagnostics.
----@param handlers { on_event: fun(evt: table), on_notice: fun(text: string) }
+---@param handlers { on_event: fun(evt: table)|nil, on_notice: fun(text: string)|nil, on_exit: fun(code: integer)|nil }
 function M.set_handlers(handlers)
   M.handlers = vim.tbl_extend("force", M.handlers, handlers)
 end
@@ -132,6 +133,41 @@ local function dispatch(record)
   guarded("event handler for " .. tostring(record.type), M.handlers.on_event, record)
 end
 
+local function has_flag(cmd, flags)
+  for _, arg in ipairs(cmd) do
+    if vim.tbl_contains(flags, arg) then
+      return true
+    end
+  end
+  return false
+end
+
+-- Flags that already decide which session Pi opens.
+local SESSION_FLAGS = { "--session", "--session-id", "--continue", "-c", "--resume", "-r", "--fork", "--no-session" }
+
+--- Whether a Pi process has been started before, i.e. a start is a restart.
+local started_before = false
+
+--- Build the command line, resuming the known session after a restart.
+---@return string[] cmd
+---@return boolean resuming
+local function build_cmd()
+  local cmd = vim.deepcopy(config.values.rpc.cmd)
+
+  if state.current_session_file and not has_flag(cmd, SESSION_FLAGS) then
+    table.insert(cmd, "--session")
+    table.insert(cmd, state.current_session_file)
+    return cmd, true
+  end
+
+  local name = config.values.rpc.session_name
+  if name and name ~= "" and not has_flag(cmd, { "--name", "-n" }) then
+    table.insert(cmd, "--name")
+    table.insert(cmd, name)
+  end
+  return cmd, false
+end
+
 --- Start the Pi process if it is not already running.
 ---@return boolean running
 function M.ensure_session()
@@ -139,22 +175,11 @@ function M.ensure_session()
     return true
   end
 
-  local cmd = vim.deepcopy(config.values.rpc.cmd)
-  if config.values.rpc.session_name and config.values.rpc.session_name ~= "" then
-    local has_name = false
-    for _, arg in ipairs(cmd) do
-      if arg == "--name" or arg == "-n" then
-        has_name = true
-        break
-      end
-    end
-    if not has_name then
-      table.insert(cmd, "--name")
-      table.insert(cmd, config.values.rpc.session_name)
-    end
-  end
+  local cmd, resuming = build_cmd()
+  local restarting = started_before
 
-  local job_id = vim.fn.jobstart(cmd, {
+  local job_id
+  local job_opts = {
     cwd = vim.fn.getcwd(),
     stdout_buffered = false,
     stderr_buffered = false,
@@ -195,30 +220,40 @@ function M.ensure_session()
       end
     end,
     on_exit = function(_, code, _)
-      M.handlers.on_notice("[pi] RPC process exited with code " .. tostring(code))
+      if state.job_id ~= job_id then
+        return -- a newer process has already taken over
+      end
       state.job_id = nil
+      state.pending = ""
+      M.handlers.on_notice(
+        "\n> ⚠️ *Pi exited (code " .. tostring(code) .. "). It will be restarted with your next prompt.*\n"
+      )
       fail_pending("Pi process exited")
+      guarded("exit handler", M.handlers.on_exit, code)
     end,
-  })
+  }
 
+  -- jobstart raises for a missing executable on some versions and returns an
+  -- error code on others.
+  local ok, result = pcall(vim.fn.jobstart, cmd, job_opts)
+  job_id = ok and result or 0
   if job_id <= 0 then
-    vim.notify("Failed to start Pi RPC process", vim.log.levels.ERROR)
+    local reason = ok and ("could not run `" .. tostring(cmd[1]) .. "`") or tostring(result)
+    log.write("error", "Failed to start Pi", { cmd = cmd, error = reason })
+    vim.notify("Failed to start Pi: " .. reason, vim.log.levels.ERROR)
     return false
   end
 
   state.job_id = job_id
-  -- Query initial model/session state from Pi
+  started_before = true
+  if restarting then
+    M.handlers.on_notice("\n> 🔄 *Restarted Pi" .. (resuming and ", resuming the previous session" or "") .. ".*\n")
+  end
+
+  -- Learn the model and session from Pi
   M.send({ type = "get_state" }, function(res)
-    if res and res.data then
-      if res.data.model and res.data.model.id then
-        state.current_model = res.data.model.id
-      end
-      if res.data.thinkingLevel then
-        state.current_thinking_level = res.data.thinkingLevel
-      end
-      if res.data.sessionName then
-        state.current_session_name = res.data.sessionName
-      end
+    if res.success and res.data then
+      state.apply_pi_state(res.data)
     end
   end)
   return true

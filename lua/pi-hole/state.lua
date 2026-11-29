@@ -24,4 +24,21 @@ local M = {
   current_thinking_level = nil,
 }
 
+--- Record what Pi reports about itself in a `get_state` response.
+---@param data table the response's `data`
+function M.apply_pi_state(data)
+  if data.model and data.model.id then
+    M.current_model = data.model.id
+  end
+  if data.thinkingLevel then
+    M.current_thinking_level = data.thinkingLevel
+  end
+  if data.sessionName then
+    M.current_session_name = data.sessionName
+  end
+  if data.sessionFile then
+    M.current_session_file = data.sessionFile
+  end
+end
+
 return M

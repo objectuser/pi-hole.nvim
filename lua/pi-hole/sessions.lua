@@ -54,23 +54,22 @@ local function succeeded(res, failure, cancelled)
   return true
 end
 
+--- Ask Pi for its state and record it, then call `callback` with the response.
+---@param callback fun(res: table)|nil
+local function sync_state(callback)
+  rpc.send({ type = "get_state" }, function(res)
+    if res.success and res.data then
+      state.apply_pi_state(res.data)
+    end
+    if callback then
+      callback(res)
+    end
+  end)
+end
+
 --- Re-read Pi's state and message history and redraw the transcript.
 function M.reload()
-  rpc.send({ type = "get_state" }, function(res)
-    if res and res.data then
-      if res.data.model and res.data.model.id then
-        state.current_model = res.data.model.id
-      end
-      if res.data.thinkingLevel then
-        state.current_thinking_level = res.data.thinkingLevel
-      end
-      if res.data.sessionName then
-        state.current_session_name = res.data.sessionName
-      end
-      if res.data.sessionFile then
-        state.current_session_file = res.data.sessionFile
-      end
-    end
+  sync_state(function()
     rpc.send({ type = "get_messages" }, function(msg_res)
       if msg_res and msg_res.data and msg_res.data.messages then
         vim.schedule(function()
@@ -95,6 +94,7 @@ function M.new()
         vim.api.nvim_buf_set_lines(state.transcript_buf, 0, -1, false, transcript.header_lines("(New Session)"))
       end
       vim.notify("[Pi] Started new session", vim.log.levels.INFO)
+      sync_state() -- learn the new session's file, to resume it after a restart
     end)
   end)
 end
