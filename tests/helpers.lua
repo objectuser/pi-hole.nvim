@@ -115,7 +115,10 @@ function M.setup(fake, plugin)
   local log_path = vim.fn.tempname()
   local pi = require("pi-hole")
   pi.setup(vim.tbl_deep_extend("force", {
-    rpc = { cmd = M.fake_cmd(vim.tbl_extend("force", { log = log_path }, fake or {})) },
+    rpc = {
+      cmd = M.fake_cmd(vim.tbl_extend("force", { log = log_path }, fake or {})),
+      version_cmd = M.fake_cmd({ version = true }),
+    },
     log = { enabled = false },
   }, plugin or {}))
   return pi, log_path

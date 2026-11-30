@@ -15,6 +15,7 @@ M.defaults = {
     cmd = { "pi", "--mode", "rpc", "--approve" },
     session_name = "nvim",
     request_timeout = 30000, -- ms to wait for a response; 0 waits forever
+    version_cmd = nil, -- prints Pi's version; defaults to `{ cmd[1], "--version" }`
   },
   ui = {
     transcript_width = 56,

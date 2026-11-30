@@ -36,7 +36,7 @@
   - Expose plugin loader hooks in `plugin/pi-hole.lua`.
   - Maintain public API functions under each module's table `M` and private helpers as local functions (`local function foo()`).
   - Modules under `lua/pi-hole/`:
-    - `config` (defaults and `config.values`), `state` (shared mutable table, never replaced), `log`.
+    - `config` (defaults and `config.values`), `state` (shared mutable table, never replaced), `log`, `version` (git version of the plugin checkout, and Pi's from `pi --version`).
     - `rpc` (process lifecycle and JSONL transport; knows nothing about the UI, so incoming records and diagnostics reach it through `set_handlers`), `events` (dispatch of Pi records).
     - `context` (editor context and prompt text), `prompt` (sending a prompt), `format` (model label and tool badges).
     - `sessions`, `models`, `commands`, `keymaps`.

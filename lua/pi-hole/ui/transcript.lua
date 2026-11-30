@@ -43,6 +43,24 @@ function M.append(text)
   end)
 end
 
+--- The line naming the plugin and Pi versions. Starts looking up Pi's
+--- version if that is not known yet, and refreshes the header when it is.
+---@return string
+local function versions_line()
+  local version = require("pi-hole.version")
+  local pi = version.pi()
+  if pi == nil then
+    version.load_pi(function()
+      M.refresh_header()
+    end)
+  end
+  return string.format(
+    "*pi-hole.nvim `%s` · Pi `%s`*",
+    version.get() or "unknown",
+    pi == nil and "?" or (pi or "unknown")
+  )
+end
+
 --- Header lines shown at the top of a fresh transcript.
 ---@param title string
 ---@return string[]
@@ -50,10 +68,24 @@ function M.header_lines(title)
   return {
     "# Pi Transcript — " .. title,
     "",
+    versions_line(),
+    "",
     "*Type a prompt below and press `<CR>` in Normal mode (or `<C-s>`).*",
     "*Use `<C-k>` / `<C-j>` to move between transcript and input.*",
     "",
   }
+end
+
+--- Update the versions line of the transcript header in place.
+function M.refresh_header()
+  local buf = state.transcript_buf
+  if not buf or not vim.api.nvim_buf_is_valid(buf) then
+    return
+  end
+  local current = vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1]
+  if current and vim.startswith(current, "*pi-hole.nvim") then
+    vim.api.nvim_buf_set_lines(buf, 2, 3, false, { versions_line() })
+  end
 end
 
 --- Replace the transcript with the given message history.

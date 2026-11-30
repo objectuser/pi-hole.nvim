@@ -6,6 +6,7 @@
 -- tests can drive the real plugin end to end without a model or network.
 --
 -- Options:
+--   --version            print a version and exit, like `pi --version`
 --   --log=PATH           append the startup arguments and every received
 --                        line to PATH (and "eof" when stdin closes)
 --   --prompt=MODE        how to treat `prompt`: plain (default), permission,
@@ -39,6 +40,11 @@ for _, a in ipairs(arg) do
       opts[flag] = true
     end
   end
+end
+
+if opts.version then
+  io.stdout:write("9.9.9-fake\n")
+  os.exit(0)
 end
 
 local function log(line)

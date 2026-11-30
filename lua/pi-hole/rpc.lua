@@ -233,6 +233,8 @@ function M.ensure_session()
     end,
   }
 
+  log.write("info", "Starting Pi", { cmd = cmd, plugin = require("pi-hole.version").get() })
+
   -- jobstart raises for a missing executable on some versions and returns an
   -- error code on others.
   local ok, result = pcall(vim.fn.jobstart, cmd, job_opts)

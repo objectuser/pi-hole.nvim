@@ -73,6 +73,7 @@ describe("changes vetoed by an extension", function()
     local pi = started({ cancel = "new_session" })
     pi.reload_transcript()
     h.wait_transcript(pi, "old answer")
+    h.wait_transcript(pi, "Pi `9.9.9-fake`") -- the header changes once, when Pi's version arrives
     local before = h.transcript(pi)
 
     pi.new_session()
